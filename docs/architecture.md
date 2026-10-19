@@ -8,9 +8,9 @@
 
 ## 1. Overview
 
-PolyRig is a Rust workspace providing multiple LLM-powered interfaces over a shared core library. It wraps [rig-core](https://crates.io/crates/rig-core) (with the OpenRouter provider) for conversational agents, and `async-openai` for direct OpenAI API access.
+PolyRig is a Rust workspace providing multiple LLM-powered interfaces over a shared core library. It wraps [rig-core](https://crates.io/crates/rig-core) and [rig-agent](https://crates.io/crates/rig-agent) (with the OpenRouter provider) for conversational agents and audio, and `async-openai` for direct OpenAI API access.
 
-The project ships four binaries that share a common library (`polyrig`):
+The project ships five binaries that share a common library (`polyrig`):
 
 | Binary | Purpose | LLM Provider |
 |--------|---------|-------------|
@@ -18,6 +18,7 @@ The project ships four binaries that share a common library (`polyrig`):
 | `polyrig-bot` | Telegram bot for LLM interaction | OpenRouter |
 | `translate-subs` | CLI to translate `.srt` subtitle files | OpenRouter |
 | `speech-to-text` | CLI to transcribe/translate audio | OpenAI (direct) |
+| `speech-to-text-rig` | CLI to transcribe audio with verbose timestamps and diarization | OpenRouter |
 
 ```
 polyrig/
@@ -33,7 +34,8 @@ polyrig/
 │   ├── talks.rs                # Core: Talk enum, Conversation, streaming
 │   ├── talks/lang_practice.rs  # Lang, LangLevel enums
 │   └── bin/
-│       ├── speech-to-text.rs       # Audio transcription binary
+│       ├── speech-to-text.rs       # Audio transcription binary (OpenAI direct)
+│       ├── speech-to-text-rig.rs   # Audio transcription binary (OpenRouter)
 │       ├── translate-subs.rs       # Subtitle translation binary
 │       ├── polyrig/
 │       │   ├── main.rs             # CLI binary entry point
@@ -71,6 +73,7 @@ src/
     │   ├── main.rs            → CLI: clap, rustyline, streaming, markdown view
     │   └── view_markdown.rs   → termimad scrollable viewer
     ├── speech-to-text.rs      → async-openai transcription
+    ├── speech-to-text-rig.rs  → rig OpenRouter transcription + SRT rendering
     ├── translate-subs.rs      → SRT translation
     └── polyrig-bot/
         ├── main.rs            → Bot entry, config, state
@@ -89,7 +92,7 @@ pub enum Talk {
 }
 ```
 
-Each variant maps to a key in the `[talks]` table of `talks.toml` in the config directory (`~/.config/polyrig/` on Linux; see Section 8). The `to_string()` value is used as the config lookup key, so the variant names must match the TOML section headers exactly (e.g., `"Generic LLM"`, `"Language Practice"`, `"Translate Subtitles"`).
+Each variant maps to a key in the `[talks]` table of `talks.toml` in the config directory (`~/.config/polyrig/` on Linux; see Section 9). The `to_string()` value is used as the config lookup key, so the variant names must match the TOML section headers exactly (e.g., `"Generic LLM"`, `"Language Practice"`, `"Translate Subtitles"`).
 
 **Platform availability**:
 - `Generic` and `LanguagePractice` run on both CLI and Telegram bot.
@@ -112,11 +115,11 @@ Both are private structs in `talks.rs:39-55`. `TalksConfig` wraps a `HashMap<Str
 
 ### 2.4 `Conversation` Struct
 
-Defined at `talks.rs:57-64`, this is the central state holder for a conversation:
+Defined at `talks.rs:59-66`, this is the central state holder for a conversation:
 
 ```rust
 pub struct Conversation {
-    pub agent: Agent<openrouter::CompletionModel>,
+    pub agent: Agent,
     pub first_msg: Option<String>,
     pub presuff: (String, String),
     pub max_hist: Option<usize>,
@@ -127,7 +130,7 @@ pub struct Conversation {
 
 | Field | Purpose |
 |-------|---------|
-| `agent` | The rig-core `Agent` bound to the configured model and system prompt |
+| `agent` | The `rig-agent` `Agent` bound to the configured model and system prompt |
 | `first_msg` | Optional initial message (shown to user on startup) |
 | `presuff` | `(prefix, suffix)` tuple applied to user messages before sending |
 | `max_hist` | Max history length for trimming |
@@ -140,7 +143,7 @@ Called via `Talk::get_conv()` at `talks.rs:164-237`. Flow:
 
 1. **Load config** from `talks.toml` in the config directory via `toml::from_str()` (`config::ensure_config()` installs the file on first run).
 2. **Look up** the talk-specific `TalkConfig` by the talk's `to_string()` value.
-3. **Create OpenRouter client** and **build the agent** with model, temperature, and additional params.
+3. **Create OpenRouter client** and **build the agent** with `AgentBuilder` (model, temperature, additional params).
 4. **Interpolate** `{lang}`, `{level}` placeholders in `system_prompt` and `first_msg` for `LanguagePractice` and `TranslateSubs`.
 5. **Set preamble** on the agent builder with the system prompt.
 6. **Handle initial response**: If `generate_response` is `true`, sends an empty trigger message, streams the response, and seeds `history` with the exchange. The streamed response becomes `first_msg`.
@@ -152,7 +155,7 @@ At `talks.rs:107-130`. Prepares a streaming chat session:
 
 1. Applies `prefix` + user message + `suffix` to form `full_message`.
 2. Creates a `Message::user(full_message)`.
-3. Calls `agent.stream_chat(full_message, history.clone())`.
+3. Calls `agent.prompt(full_message).history(history.clone()).stream()`.
 4. Stores the user message in `pending_user_msg` (to be committed to history after the assistant response is received).
 
 The user message is intentionally **not** added to `history` before streaming to avoid duplication — it's added by `add_assistant_response()` after the stream completes.
@@ -167,14 +170,14 @@ At `talks.rs:133-140`. Commits the exchange:
 
 #### 2.4.4 `Conversation::trim_history()`
 
-At `talks.rs:91-104.`:
+At `talks.rs:93-106`.
 
 1. If `max_hist` is set, removes oldest messages until `history.len() <= max_hist`.
 2. Ensures history starts with a `User` message by dropping any leading non-user messages.
 
 #### 2.4.5 `stream_messages()` — Streaming Adapter
 
-At `talks.rs:67-87`. Converts rig-core's `StreamingResult<M>` (an async stream of `Result<MultiTurnStreamItem<M>>`) into `impl Stream<Item = Result<String>>`. It extracts text chunks from `StreamedAssistantContent::Text`, filters out `Reasoning` content (which is consumed but not forwarded), and forwards errors.
+At `talks.rs:67-88`. Converts a `rig-agent` `StreamingResult` (an async stream of `Result<MultiTurnStreamItem>`) into `impl Stream<Item = Result<String>>`. It extracts text chunks from `StreamEvent::Text`, filters out `Reasoning` content (which is consumed but not forwarded), and forwards errors. `Conversation::stream_response()` drives runs with `agent.prompt(..).history(..).stream()`.
 
 ### 2.5 `Lang` and `LangLevel` Enums
 
@@ -364,21 +367,21 @@ The bot uses teloxide's `dialogue::enter()` middleware with `InMemStorage<State>
 
 #### 4.5.1 Text Messages (`do_talk_with_dialogue`)
 
-At `telegram.rs:412-424`. Extracts text from the message and delegates to `do_talk()`.
+At `telegram.rs:452`. Extracts text from the message and delegates to `do_talk()`.
 
 #### 4.5.2 Voice Messages (`do_talk_voice_with_dialogue`)
 
-At `telegram.rs:429-497`. Handles voice input:
+At `telegram.rs:469`. Handles voice input:
 
 1. Gets the voice file from Telegram and downloads it.
-2. Creates an `openrouter::TranscriptionModel` from `my_state.transcription_model`.
+2. Builds a rig OpenRouter transcription model from `my_state.transcription_model`.
 3. For `LanguagePractice`, sets the target language for better transcription.
 4. Spawns transcription in a background task with error handling.
 5. Feeds the transcribed text into `do_talk()`.
 
 #### 4.5.3 Core Conversation (`do_talk`)
 
-At `telegram.rs:537-594`. The main conversation handler:
+At `telegram.rs:616`. The main conversation handler:
 
 1. Creates a temporary `Conversation` from the stored state.
 2. Calls `stream_response()` and passes the result to `send_stream()`.
@@ -388,7 +391,7 @@ At `telegram.rs:537-594`. The main conversation handler:
 
 ### 4.6 Streaming to Telegram (`send_stream`)
 
-At `telegram.rs:736-829`. This is the most complex function, handling Telegram's 4096-character message limit during live streaming:
+At `telegram.rs:819`. This is the most complex function, handling Telegram's 4096-character message limit during live streaming:
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -435,10 +438,10 @@ Both `send_text_chunks()` (at `telegram.rs:597-652`) and `update_markdown()` (at
 
 ### 4.7 Voice Reply (`send_voice_reply`)
 
-At `telegram.rs:500-534`. Generates TTS audio and sends it as a voice message:
+At `telegram.rs:543`. Generates TTS audio and sends it as a voice message:
 
 1. Spawns TTS generation in a background task.
-2. Creates an `openrouter::AudioGenerationModel` from `my_state.tts_model`.
+2. Builds a rig OpenRouter audio-generation model from `my_state.tts_model`.
 3. Sends the audio bytes as `InputFile::memory(...)`: for the `mp3` format the bytes are sent directly with filename `reply.mp3`; for the `pcm` format (raw 16-bit 24 kHz mono, e.g. from Gemini TTS models) they are first encoded to an Ogg/Opus stream by `opus_ogg::pcm_to_ogg_opus()` and sent as `reply.ogg` with an explicit duration attribute (computed from the PCM length). On encoding failure the voice reply is skipped and the error logged.
 
 The voice used (`my_state.tts_voice`) is resolved once per conversation in `start_talk()`: either the explicit `tts_voice` from `defaults.toml`, or a random voice drawn from the model's `supported_voices` (with a warning + `DEFAULT_TTS_VOICE` fallback if the lookup fails).
@@ -569,16 +572,60 @@ When outputting JSON (default), the diarized model (`gpt-4o-transcribe-diarize`)
 
 ---
 
-## 7. Data Flow Summary
+## 7. Speech-to-Text via OpenRouter (`speech-to-text-rig`)
 
-### 7.1 Shared Components
+**Source**: `src/bin/speech-to-text-rig.rs`
+
+This binary uses rig-core's OpenRouter transcription driver, so it requires only `OPENROUTER_API_KEY`. By default it requests `verbose_json` with segment and word timestamps and writes the normalized response as pretty-printed JSON.
+
+### 7.1 Flow
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│                  rig-core                           │
+│ CLI Args:                                           │
+│   speech-to-text-rig audio.ogg output.json          │
+│   speech-to-text-rig audio.ogg output.srt --srt     │
+│   speech-to-text-rig audio.ogg output.json --diarize│
+├─────────────────────────────────────────────────────┤
+│  Resolve model:                                     │
+│    default nemotron, or diarization model with      │
+│    --diarize, or an explicit --model                │
+├─────────────────────────────────────────────────────┤
+│  Build additional_params:                           │
+│    response_format = verbose_json                   │
+│    timestamp_granularities = [segment, word]        │
+│    provider.options when --diarize / --prompt       │
+├─────────────────────────────────────────────────────┤
+│  openrouter::from_env().transcription(model)        │
+│    .call(TranscriptionRequest)                      │
+├─────────────────────────────────────────────────────┤
+│  JSON: serialize TranscriptionResponse               │
+│  SRT:  render_srt(response.segments)                │
+└─────────────────────────────────────────────────────┘
+```
+
+### 7.2 Output Modes
+
+| Mode | Flag | Format |
+|------|------|--------|
+| Verbose JSON (default) | none | Pretty-printed normalized response with text, segments, words, usage, and raw provider document |
+| SubRip | `--srt` | Cue numbers from segment indices; speaker labels prefixed when present |
+| Diarization | `--diarize` | Azure diarization option; defaults to `microsoft/mai-transcribe-2` |
+
+`--prompt` is not sent at the top level (the OpenRouter JSON route rejects it); it is nested under `provider.options.<tag>`, where the tag comes from OpenRouter's endpoints API. If the tag cannot be determined, the prompt is ignored with a warning. `--to-eng` is intentionally unsupported.
+
+---
+
+## 8. Data Flow Summary
+
+### 8.1 Shared Components
+
+```
+┌─────────────────────────────────────────────────────┐
+│              rig-core + rig-agent                   │
 │  ┌────────────┐  ┌──────────────┐  ┌────────────┐   │
 │  │ Agent      │  │ Streaming    │  │ Message    │   │
-│  │ (OpenRouter│  │ Chat API     │  │ (text)     │   │
+│  │ (OpenRouter│  │ Events       │  │ (text)     │   │
 │  │  Provider) │  │              │  │            │   │
 │  └────────────┘  └──────────────┘  └────────────┘   │
 │  ┌────────────┐  ┌──────────────┐                   │
@@ -595,12 +642,12 @@ When outputting JSON (default), the diarized model (`gpt-4o-transcribe-diarize`)
 │   + streaming)│  │   binary only)    │
 └───────┬───────┘  └───────────────────┘
         │
-  ┌─────┼──────────┬───────────┐
-  ▼     ▼          ▼           ▼
-CLI    Bot      Subs      S2T
+  ┌─────┼──────────┬───────────┬────────────┐
+  ▼     ▼          ▼           ▼            ▼
+CLI    Bot      Subs      S2T-rig        S2T
 ```
 
-### 7.2 Conversation Lifecycle (CLI)
+### 8.2 Conversation Lifecycle (CLI)
 
 ```
 Talk::get_conv()          stream_response()    add_assistant_response()
@@ -617,7 +664,7 @@ Talk::get_conv()          stream_response()    add_assistant_response()
                         pending_user_msg set       + assistant
 ```
 
-### 7.3 Conversation Lifecycle (Telegram Bot)
+### 8.3 Conversation Lifecycle (Telegram Bot)
 
 ```
 State Machine → DoTalk → do_talk() → send_stream() → update_markdown()
@@ -640,11 +687,11 @@ State Machine → DoTalk → do_talk() → send_stream() → update_markdown()
 
 ---
 
-## 8. Configuration Files
+## 9. Configuration Files
 
 Configuration lives in the platform config directory (`~/.config/polyrig/` on Linux, resolved via the `dirs` crate; override with `POLYRIG_CONFIG_DIR`). On first start, `config::ensure_config()` (`src/config.rs`) creates the directory and installs the bundled templates (embedded with `include_str!` from `conf/`), never overwriting existing files. A legacy local `conf/defaults.toml` is migrated to `defaults.toml` on first run.
 
-### 8.1 `talks.toml` (config directory, installed from bundled template)
+### 9.1 `talks.toml` (config directory, installed from bundled template)
 
 ```toml
 [talks."Generic LLM"]
@@ -677,7 +724,7 @@ additional_params = { response_format = { type = "json_schema", ... } }
 model = "google/gemini-2.5-flash-lite-preview-09-2025"
 ```
 
-### 8.2 `defaults.toml` (config directory, installed from bundled `defaults.toml.template`)
+### 9.2 `defaults.toml` (config directory, installed from bundled `defaults.toml.template`)
 
 ```toml
 id_whitelist = []           # Set to your Telegram ChatId
@@ -695,12 +742,13 @@ List the voices supported by any TTS model with `polyrig get-tts-voices [MODEL]`
 
 ---
 
-## 9. Dependencies
+## 10. Dependencies
 
 | Crate | Purpose | Used By |
 |-------|---------|---------|
-| `rig-core` | LLM abstraction (OpenRouter provider) | Core lib, CLI, Bot, Subs |
-| `async-openai` | Direct OpenAI API client | S2T binary, Bot (TTS/transcription) |
+| `rig-core` | LLM abstraction (OpenRouter provider) | Core lib, CLI, Bot, Subs, S2T-rig |
+| `rig-agent` | Agent runtime, builders, streaming | Core lib, CLI, Bot, Subs |
+| `async-openai` | Direct OpenAI API client | S2T binary |
 | `teloxide` | Telegram bot framework | Bot |
 | `clap` | CLI argument parsing (derive) | All binaries |
 | `rustyline` | Readline for interactive input | CLI |
@@ -716,49 +764,50 @@ List the voices supported by any TTS model with `polyrig get-tts-voices [MODEL]`
 | `log` / `pretty_env_logger` / `env_logger` | Logging | Bot, Subs |
 | `termimad` | Markdown rendering, interactive views | CLI |
 | `dirs` | Standard config-directory resolution | Core lib |
-| `reqwest` | OpenRouter models API (voice discovery) | Core lib |
+| `reqwest` | OpenRouter models API (voice discovery, provider tags) | Core lib, S2T-rig |
 | `async-stream` | Async stream macros | Core lib |
 
 ---
 
-## 10. Notable Design Decisions
+## 11. Notable Design Decisions
 
-### 10.1 Conversation History Asymmetry
+### 11.1 Conversation History Asymmetry
 
 `stream_response()` adds the user message to `pending_user_msg` (not `history`), and `add_assistant_response()` commits both. If streaming fails mid-response, the user message sits in `pending_user_msg` and is not committed — preventing partial exchanges. This is intentional but means a failed stream leaves the conversation at the last complete exchange.
 
-### 10.2 Fresh Translator on Retry
+### 11.2 Fresh Translator on Retry
 
 The subtitle translator creates a new `Conversation` for each retry attempt. This prevents error messages from polluting the conversation context, which could degrade translation quality on subsequent attempts.
 
-### 10.3 Markdown Fallback
+### 11.3 Markdown Fallback
 
 Both the bot's message editing and initial message sending try `ParseMode::Markdown` first, then fall back to plain text. This allows LLM output to include markdown formatting while gracefully handling cases where the model produces unparseable markdown syntax.
 
-### 10.4 Random Labels in Subtitle Translation
+### 11.4 Random Labels in Subtitle Translation
 
 Random 5-character alphanumeric labels in the JSON protocol prevent the LLM from reordering subtitle blocks. The labels are verified during parsing — if the LLM returns keys that don't match the input labels, an error is raised and the chunk is retried.
 
-### 10.5 Telegram 4000-Character Limit
+### 11.5 Telegram 4000-Character Limit
 
 The `MAX_TG_CHARS` constant (4000) is respected by splitting long messages at sentence boundaries. During streaming, `StreamState` tracks multiple messages and creates new ones as the response grows, with `\n(...)` suffixes on intermediate messages that are removed on finalization.
 
-### 10.6 Speech-to-Text Model Choice
+### 11.6 Speech-to-Text Model Choice
 
-When outputting JSON (default), the binary uses `gpt-4o-transcribe-diarize` instead of `whisper-1`. This model provides speaker diarization (identifying different speakers) in its output, which is useful for multi-speaker audio. The `--to-eng` translation path uses standard `whisper-1`.
+When outputting JSON (default), the OpenAI-direct binary uses `gpt-4o-transcribe-diarize` instead of `whisper-1`. This model provides speaker diarization (identifying different speakers) in its output, which is useful for multi-speaker audio. The `--to-eng` translation path uses standard `whisper-1`. The OpenRouter binary (`speech-to-text-rig`) instead defaults to `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b` and renders SRT locally from verbose segments.
 
 ---
 
-## 11. File Reference Index
+## 12. File Reference Index
 
 | File | Lines | Key Types / Functions |
 |------|-------|----------------------|
-| `src/lib.rs` | 17 | Module export |
-| `src/talks.rs` | 256 | `Talk` enum, `Conversation` struct, `stream_messages()` |
+| `src/lib.rs` | 20 | Module export |
+| `src/talks.rs` | 252 | `Talk` enum, `Conversation` struct, `stream_messages()` |
 | `src/talks/lang_practice.rs` | 48 | `Lang`, `LangLevel` enums |
-| `src/bin/polyrig/main.rs` | 115 | `main()`, `read_msg()` |
+| `src/bin/polyrig/main.rs` | 156 | `main()`, `read_msg()` |
 | `src/bin/polyrig/view_markdown.rs` | 168 | `build_history_markdown()`, `show_scrolled_view()` |
-| `src/bin/polyrig-bot/main.rs` | 111 | `main()`, `MyState` |
-| `src/bin/polyrig-bot/telegram.rs` | 830 | `State` enum, `schema()`, `do_talk()`, `send_stream()`, `send_voice_reply()`, `StreamState` |
+| `src/bin/polyrig-bot/main.rs` | 84 | `main()`, `MyState` |
+| `src/bin/polyrig-bot/telegram.rs` | 912 | `State` enum, `schema()`, `do_talk()`, `send_stream()`, `send_voice_reply()`, `StreamState` |
 | `src/bin/translate-subs.rs` | 369 | `main()`, `Translator`, `chunker()`, `chunk_to_json()`, `json_to_chunk()`, `assemble_blocks()` |
 | `src/bin/speech-to-text.rs` | 126 | `main()`, `handle_transcription()`, `handle_translation()` |
+| `src/bin/speech-to-text-rig.rs` | 231 | `main()`, `provider_tag()`, `render_srt()`, `format_timestamp()` |

@@ -21,16 +21,14 @@ use anyhow::{Error, Result};
 use async_stream::stream;
 use clap::Subcommand;
 use lang_practice::{Lang, LangLevel};
-use rig_core::agent::Agent;
-use rig_core::agent::MultiTurnStreamItem;
-use rig_core::agent::StreamingResult;
-use rig_core::client::CompletionClient;
-use rig_core::client::ProviderClient;
+use rig_agent::Agent;
+use rig_agent::AgentBuilder;
+use rig_agent::agent::MultiTurnStreamItem;
+use rig_agent::agent::StreamingResult;
 use rig_core::message::Message;
 use rig_core::providers::openrouter;
-use rig_core::providers::openrouter::streaming::StreamingCompletionResponse;
-use rig_core::streaming::StreamedAssistantContent;
-use rig_core::streaming::StreamingChat;
+use rig_core::streaming::Item;
+use rig_core::streaming::StreamEvent;
 use serde::Deserialize;
 use serde_json;
 use std::collections::HashMap;
@@ -57,7 +55,7 @@ struct TalksConfig {
 }
 
 pub struct Conversation {
-    pub agent: Agent<openrouter::CompletionModel>,
+    pub agent: Agent,
     pub first_msg: Option<String>,
     pub presuff: (String, String),
     pub max_hist: Option<usize>, // Maximum history length for conversation
@@ -66,14 +64,14 @@ pub struct Conversation {
 }
 
 /// Converts a streaming completion result into a stream of string chunks.
-pub fn stream_messages<M>(mut stream: StreamingResult<M>) -> impl Stream<Item = Result<String>> {
+pub fn stream_messages(mut stream: StreamingResult) -> impl Stream<Item = Result<String>> {
     stream! {
         while let Some(content) = stream.next().await {
             match content {
-                Ok(MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::Text(text))) => {
-                    yield Ok(text.text);
+                Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text { text, .. }))) => {
+                    yield Ok(text);
                 }
-                Ok(MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::Reasoning(_reasoning))) => {
+                Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Reasoning { .. }))) => {
                     // Ignore reasoning content to prevent it from being displayed or added to history.
                 }
                 Ok(MultiTurnStreamItem::FinalResponse(_)) => {
@@ -106,10 +104,7 @@ impl Conversation {
     }
 
     /// Streams a response from the agent, managing history and prefixes.
-    pub async fn stream_response(
-        &mut self,
-        user_message: String,
-    ) -> StreamingResult<StreamingCompletionResponse> {
+    pub async fn stream_response(&mut self, user_message: String) -> StreamingResult {
         // Apply prefix and suffix
         let mut full_message = self.presuff.0.clone();
         full_message.push_str(&user_message);
@@ -122,8 +117,9 @@ impl Conversation {
         // Pass history *without* the current message to avoid duplication
         let stream = self
             .agent
-            .stream_chat(full_message, self.history.clone())
-            .await;
+            .prompt(full_message)
+            .history(self.history.clone())
+            .stream();
 
         // Store user message as pending until the stream is successfully processed
         self.pending_user_msg = Some(user_msg);
@@ -175,8 +171,8 @@ impl Talk {
             .get(&talk_name)
             .ok_or_else(|| Error::msg(format!("Talk '{}' not found in config", talk_name)))?;
 
-        let client = openrouter::Client::from_env()?;
-        let mut builder = client.agent(&talk_config.model);
+        let client = openrouter::from_env()?;
+        let mut builder = AgentBuilder::new(client.chat(&talk_config.model));
         if let Some(temp) = talk_config.temperature {
             builder = builder.temperature(temp);
         }
@@ -212,9 +208,7 @@ impl Talk {
             // Send a minimal trigger message to start the conversation.
             // The instructions are already in the preamble, so we don't need to repeat them.
             let trigger_msg = "";
-            let stream = agent
-                .stream_chat(trigger_msg.to_string(), history.clone())
-                .await;
+            let stream = agent.prompt(trigger_msg).history(history.clone()).stream();
             let mut response_text = String::new();
             let mut msg_stream = std::pin::pin!(stream_messages(stream));
             while let Some(chunk) = msg_stream.next().await {

@@ -2,12 +2,13 @@
 
 ## Project Overview
 
-PolyRig is a Rust project providing LLM-powered conversational interfaces via `rig-core` (using OpenRouter). It consists of a core library and four binaries:
+PolyRig is a Rust project providing LLM-powered conversational interfaces via `rig-core` (using OpenRouter). It consists of a core library and five binaries:
 
 1. **CLI (`polyrig`)**: Interactive command-line interface for generic chat and language practice. Also provides `polyrig get-tts-voices [MODEL]` to list the TTS voices supported by an OpenRouter TTS model (default: the `tts_model` from `defaults.toml`).
 2. **Telegram Bot (`polyrig-bot`)**: Telegram bot for LLM interaction.
 3. **Subtitle Translator (`translate-subs`)**: CLI tool to translate `.srt` subtitle files.
 4. **Speech to Text (`speech-to-text`)**: CLI tool to transcribe/translate audio using OpenAI's Whisper.
+5. **Speech to Text via OpenRouter (`speech-to-text-rig`)**: CLI tool to transcribe audio through OpenRouter with verbose segments/words, optional speaker diarization, and client-side SRT rendering.
 
 ## Essential Commands
 
@@ -22,6 +23,7 @@ cargo run --bin polyrig -- [subcommand]
 cargo run --bin polyrig-bot
 cargo run --bin translate-subs -- [args]
 cargo run --bin speech-to-text -- [args]
+cargo run --bin speech-to-text-rig -- [args]
 
 # Run bot with token (from run-bot.sh)
 TELOXIDE_TOKEN="..." RUST_LOG=info cargo run --bin polyrig-bot
@@ -101,7 +103,7 @@ Bot-specific settings:
   - `stream_response()`: Sends user message, returns streaming result, adds user message to history, trims history.
   - `add_assistant_response()`: Appends assistant response to history after streaming completes.
   - `trim_history()`: Enforces `max_hist` limit and ensures history starts with a `User` message.
-- **`stream_messages()`**: Converts `rig-core` streaming response into `Stream<Item = Result<String>>`, filtering out reasoning content.
+- **`stream_messages()`**: Converts a `rig-agent` streaming response into `Stream<Item = Result<String>>`, filtering out reasoning content.
 
 ### CLI Binary (`src/bin/polyrig/`)
 
@@ -138,6 +140,15 @@ Bot-specific settings:
 - Output formats: JSON (default, with diarization) or SRT (`--srt` flag).
 - Optional prompt to guide style.
 
+### Speech to Text via OpenRouter (`src/bin/speech-to-text-rig.rs`)
+
+- Uses `rig-core`'s OpenRouter transcription driver with `OPENROUTER_API_KEY` only.
+- Requests `verbose_json` with segment and word granularities; writes the normalized response as pretty JSON by default.
+- `--srt` renders SubRip locally from segments (cue numbers are 1-based indices; speaker labels are prefixed when present).
+- `--diarize` sends the Azure diarization provider option and defaults to `microsoft/mai-transcribe-2` unless `--model` is set.
+- `--prompt` is sent as a provider-native option under the serving provider tag discovered through OpenRouter's endpoints API (warned and ignored when the tag cannot be determined).
+- Default model: `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b`; `--to-eng` is not supported.
+
 ## Code Patterns & Conventions
 
 ### Error Handling
@@ -154,6 +165,7 @@ Bot-specific settings:
 ### History Management
 
 - Conversation history is a `Vec<Message>` (from `rig-core`).
+- Streaming runs use `rig-agent` (`agent.prompt(..).history(..).stream()`).
 - History is trimmed **after** each exchange to maintain a bounded context window.
 - `max_hist = 0` means no history is kept (each exchange is independent).
 
@@ -199,7 +211,7 @@ The transcription uses `gpt-4o-transcribe-diarize` model (not standard Whisper) 
 
 ### 9. No Test Suite
 
-The project has no tests. All validation is manual or through runtime usage.
+The subsystem-specific unit tests live beside the code; `speech-to-text-rig` has tests for SRT timestamp/cue rendering. Run them with `cargo test --bin speech-to-text-rig`. All other validation is manual or through runtime usage.
 
 ## File Structure
 
@@ -214,6 +226,7 @@ src/
     └── lang_practice.rs            # Lang and LangLevel enums
 src/bin/
 ├── speech-to-text.rs               # Speech-to-text binary (OpenAI direct)
+├── speech-to-text-rig.rs           # Speech-to-text binary (OpenRouter via rig)
 ├── translate-subs.rs               # Subtitle translator binary
 └── polyrig/
     ├── main.rs                     # CLI binary entry point
@@ -227,7 +240,6 @@ conf/
 └── defaults.toml.template          # Bundled bot config template (embedded; defaults.toml is user-side)
 docs/
 ├── architecture.md                 # High-level architecture overview
-├── openrouter-audio.md             # Notes on OpenRouter audio (TTS/transcription) support
 └── srt-translation.md              # Details on subtitle translation
 ```
 
@@ -235,7 +247,8 @@ docs/
 
 Key crates:
 
-- **`rig-core`**: LLM abstraction layer (OpenRouter provider). Supports chat, transcription, and TTS/audio generation.
+- **`rig-core`**: LLM abstraction layer (OpenRouter provider). Supports chat, transcription, and TTS/audio generation. Requires the `audio`, `image`, and `reqwest` features.
+- **`rig-agent`**: Agent runtime (`Agent`, `AgentBuilder`, streaming) used by the library and binaries.
 - **`async-openai`**: Direct OpenAI API client (for speech-to-text binary).
 - **`teloxide`**: Telegram bot framework.
 - **`opus`**: Opus encoder (libopus bindings) used to re-encode PCM TTS output.

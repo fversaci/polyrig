@@ -16,8 +16,8 @@
 **************************************************************************/
 use anyhow::Result;
 use polyrig::bot_config::{self, BotConfig};
-use rig_core::providers::openrouter;
-use rig_core::{agent::Agent, message::Message};
+use rig_agent::Agent;
+use rig_core::message::Message;
 use teloxide::{dispatching::dialogue::InMemStorage, prelude::*};
 
 mod opus_ogg;
@@ -26,7 +26,7 @@ mod telegram;
 #[derive(Clone)]
 pub struct MyState {
     my_conf: BotConfig,
-    agent: Option<Agent<openrouter::CompletionModel>>,
+    agent: Option<Agent>,
     history: Vec<Message>,
     presuff: (String, String),
     max_hist: Option<usize>,

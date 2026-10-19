@@ -2,12 +2,13 @@
 
 ## Overview
 
-PolyRig is a Rust toolkit for language practice and processing. It provides interactive tools — a CLI chat, a Telegram bot with voice conversations, a subtitle translator, and an audio transcriber — all powered by LLMs via `rig-core` and OpenRouter.
+PolyRig is a Rust toolkit for language practice and processing. It provides interactive tools — a CLI chat, a Telegram bot with voice conversations, a subtitle translator, and two audio transcribers — mostly powered by LLMs via `rig-core` and OpenRouter.
 
 1.  **CLI (`polyrig`)**: An interactive command-line interface for generic chat and language practice.
 2.  **Telegram Bot (`polyrig-bot`)**: A Telegram bot for interacting with the LLM. Supports **voice conversations** for language practice — send audio messages to practice a foreign language, and optionally receive voice replies from the model.
 3.  **Subtitle Translator (`translate-subs`)**: A CLI tool to translate `.srt` subtitle files using LLMs.
-4.  **Speech to Text (`speech-to-text`)**: A CLI tool to transcribe or translate audio files using OpenAI's Whisper model.
+4.  **Speech to Text (`speech-to-text`)**: A CLI tool to transcribe or translate audio files using OpenAI's Whisper model directly.
+5.  **Speech to Text via OpenRouter (`speech-to-text-rig`)**: A CLI tool that transcribes audio through OpenRouter, with verbose timestamps/words, optional speaker diarization, and client-side SRT rendering.
 
 ## Configuration
 
@@ -24,6 +25,8 @@ export OPENROUTER_API_KEY="your_openrouter_api_key_here"
 ```bash
 export OPENAI_API_KEY="your_openai_api_key_here"
 ```
+
+All other binaries, including `speech-to-text-rig`, use `OPENROUTER_API_KEY` as shown above.
 
 ### Talk Configuration (`talks.toml` in the config directory)
 
@@ -43,16 +46,23 @@ id_whitelist = [
 ]
 
 # Optional: override the transcription model (used for voice messages)
-# transcription_model = "openai/gpt-4o-mini-transcribe"
+# transcription_model = "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
 
 # Optional: override the TTS model (used for voice replies)
-# tts_model = "google/gemini-3.1-flash-tts-preview"
+# tts_model = "google/gemini-3.8-flash-lite-tts"
 
 # Optional: override the TTS voice (varies by model).
 # If omitted, a random voice supported by the TTS model is picked for each
 # new conversation. List the voices of any model with:
 #   polyrig get-tts-voices <model>
-# tts_voice = "Sulafat"
+# tts_voice = "Charon"
+
+# Optional: TTS response format ("mp3" or "pcm"). "pcm" is encoded to
+# Ogg/Opus before being sent to Telegram.
+# tts_format = "pcm"
+
+# Optional: maximum output tokens for TTS generation.
+# max_tts_tokens = 10000
 ```
 
 *Note: At least one user ID must be listed; an empty whitelist blocks all access. All audio model fields have sensible defaults.*
@@ -103,7 +113,7 @@ TELOXIDE_TOKEN="your_telegram_bot_token" polyrig-bot
 
 The bot supports **full voice conversations** — ideal for practicing a foreign language:
 
-- **Send voice messages** (audio) to the bot — they are automatically transcribed using OpenAI Whisper (via rig-core's OpenRouter provider) and sent to the LLM.
+- **Send voice messages** (audio) to the bot — they are automatically transcribed using the configured OpenRouter transcription model (default: `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b`) and sent to the LLM.
 - **Receive voice replies** — when enabled, the bot generates spoken responses using text-to-speech, so you can listen instead of reading.
 - Choose any language and proficiency level (e.g., German Advanced) for targeted practice with grammar correction.
 
@@ -154,6 +164,34 @@ For more options, run:
 ```bash
 speech-to-text --help
 ```
+
+### 5. Speech to Text via OpenRouter (`speech-to-text-rig`)
+
+Transcribe audio through OpenRouter using only `OPENROUTER_API_KEY`. The default output is verbose JSON containing the text plus segment and word timings.
+
+**Transcription:**
+```bash
+speech-to-text-rig input.mp3 output.json
+```
+
+**SRT Output:**
+```bash
+speech-to-text-rig input.mp3 output.srt --srt
+```
+
+**Speaker Diarization:**
+```bash
+speech-to-text-rig input.mp3 output.json --diarize
+```
+
+Use `--model` to choose another OpenRouter speech-to-text model, `--language` for the audio's ISO-639-1 code, and `--prompt` to guide transcription style (sent as a provider-native option).
+
+For more options, run:
+```bash
+speech-to-text-rig --help
+```
+
+`speech-to-text` remains the path for OpenAI-direct transcription and server-side SRT; `speech-to-text-rig` does not support translation to English.
 
 ## Architecture
 

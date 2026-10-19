@@ -24,13 +24,10 @@ use polyrig::talks::Talk; // get_response, stream_messages
 use polyrig::talks::lang_practice::{Lang, LangLevel};
 use polyrig::talks::stream_messages;
 use rand::RngExt;
-use rig_core::agent::StreamingResult;
-use rig_core::audio_generation::{AudioGenerationError, AudioGenerationModel};
-use rig_core::client::ProviderClient;
-use rig_core::prelude::{AudioGenerationClient, TranscriptionClient};
+use rig_agent::agent::StreamingResult;
+use rig_core::audio_generation::AudioGenerationRequestBuilder;
 use rig_core::providers::openrouter;
-use rig_core::providers::openrouter::TranscriptionModel as OpenRouterTranscriptionModel;
-use rig_core::transcription::TranscriptionModel;
+use rig_core::transcription::TranscriptionRequestBuilder;
 use std::collections::HashSet;
 use std::str::FromStr;
 use strum::IntoEnumIterator;
@@ -485,25 +482,27 @@ async fn do_talk_voice_with_dialogue(
     let mut audio_data = Vec::new();
     bot.download_file(&tg_file.path, &mut audio_data).await?;
 
-    let openrouter_client = openrouter::Client::from_env()?;
-    let whisper: OpenRouterTranscriptionModel =
-        openrouter_client.transcription_model(&my_state.transcription_model);
-
     let language = match &talk {
         Talk::LanguagePractice { lang, .. } => Some(lang.iso_639_1().to_string()),
         _ => None,
     };
+    let transcription_model = my_state.transcription_model.clone();
 
-    let mut request = whisper
-        .transcription_request()
-        .data(audio_data)
-        .filename(Some("voice.ogg".to_string()));
-    if let Some(lang_code) = language {
-        request = request.language(lang_code);
-    }
-
-    let transcription_result =
-        tokio::spawn(async move { request.send().await.map(|r| r.text) }).await;
+    let transcription_result = tokio::spawn(async move {
+        let client = openrouter::from_env().map_err(|e| e.to_string())?;
+        let transcription = client.transcription(&transcription_model);
+        let mut request =
+            TranscriptionRequestBuilder::new(audio_data).filename(Some("voice.ogg".to_string()));
+        if let Some(lang_code) = language {
+            request = request.language(lang_code);
+        }
+        transcription
+            .call(request.build())
+            .await
+            .map(|r| r.text)
+            .map_err(|e| e.to_string())
+    })
+    .await;
 
     let user_message = match transcription_result {
         Ok(Ok(text)) => text,
@@ -559,17 +558,20 @@ async fn send_voice_reply(
     let tts_format = tts_format.to_string();
     let is_pcm = tts_format == "pcm";
     let tts_result = tokio::spawn(async move {
-        let openrouter_client = openrouter::Client::from_env()
-            .map_err(|e| AudioGenerationError::RequestError(Box::new(e)))?;
-        let tts = openrouter_client.audio_generation_model(&tts_model);
-        let mut req = tts.audio_generation_request().text(&text).voice(&tts_voice);
+        let client = openrouter::from_env().map_err(|e| e.to_string())?;
+        let tts = client.audio_generation(&tts_model);
         let mut params = serde_json::Map::new();
         params.insert("max_output_tokens".into(), max_tts_tokens.into());
         if is_pcm {
             params.insert("response_format".into(), "pcm".into());
         }
-        req = req.additional_params(serde_json::Value::Object(params));
-        req.send().await.map(|r| r.audio)
+        let request = AudioGenerationRequestBuilder::new(&text, &tts_voice)
+            .additional_params(serde_json::Value::Object(params))
+            .build();
+        tts.call(request)
+            .await
+            .map(|r| r.audio)
+            .map_err(|e| e.to_string())
     })
     .await;
 
@@ -814,7 +816,7 @@ impl StreamState {
 }
 
 /// Streams the LLM response to a chat message with live updates, splitting across multiple messages if needed.
-async fn send_stream<M>(bot: Bot, chat_id: ChatId, stream: StreamingResult<M>) -> Result<String> {
+async fn send_stream(bot: Bot, chat_id: ChatId, stream: StreamingResult) -> Result<String> {
     // Initialize stream state
     let mut stream_state = StreamState::new();
 
