@@ -17,7 +17,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use rig_core::providers::openrouter;
+use polyrig::routers::Router;
 use rig_core::transcription::{TranscriptSegment, TranscriptionRequestBuilder};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -35,20 +35,22 @@ struct Args {
     audio_fn: PathBuf,
     /// Output text file (JSON by default, SubRip with --srt)
     out_txt: PathBuf,
-    /// OpenRouter speech-to-text model slug
+    /// Transcription model reference: `[openrouter/]<model-slug>` (the
+    /// default router) or `edenai/<model-id>`
     #[arg(long)]
     model: Option<String>,
     /// Produce SubRip SRT output from verbose segments
     #[arg(long, default_value_t = false)]
     srt: bool,
-    /// Enable speaker diarization (uses the Azure-backed diarization model by
-    /// default)
+    /// Enable speaker diarization (uses the Azure-backed diarization model
+    /// by default on OpenRouter; Eden AI models take a `diarize` flag)
     #[arg(long, default_value_t = false)]
     diarize: bool,
     /// ISO-639-1 language code of the audio
     #[arg(long)]
     language: Option<String>,
-    /// Prompt to guide transcription style (sent as a provider-native option)
+    /// Prompt to guide transcription style (a provider-native option on
+    /// OpenRouter, a top-level request field on Eden AI)
     #[arg(long)]
     prompt: Option<String>,
 }
@@ -57,13 +59,14 @@ struct Args {
 async fn main() -> Result<()> {
     let args = Args::parse();
 
-    let model = args.model.clone().unwrap_or_else(|| {
+    let model_ref = args.model.clone().unwrap_or_else(|| {
         if args.diarize {
-            DIARIZATION_MODEL.to_string()
+            format!("openrouter/{DIARIZATION_MODEL}")
         } else {
-            DEFAULT_MODEL.to_string()
+            format!("openrouter/{DEFAULT_MODEL}")
         }
     });
+    let (router, model) = Router::split_model_ref(&model_ref);
 
     let mut params = json!({
         "response_format": "verbose_json",
@@ -72,32 +75,46 @@ async fn main() -> Result<()> {
 
     let mut provider_options = serde_json::Map::new();
     if args.diarize {
-        provider_options.insert(
-            "azure".to_string(),
-            json!({"diarization": {"enabled": true}}),
-        );
+        match router {
+            Router::OpenRouter => {
+                provider_options.insert(
+                    "azure".to_string(),
+                    json!({"diarization": {"enabled": true}}),
+                );
+            }
+            Router::EdenAI => {
+                params["diarize"] = json!(true);
+            }
+        }
     }
     if let Some(prompt) = &args.prompt {
-        match provider_tag(&model).await {
-            Some(tag) => {
-                let entry = provider_options
-                    .entry(tag)
-                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
-                if let Some(options) = entry.as_object_mut() {
-                    options.insert("prompt".to_string(), json!(prompt));
+        match router {
+            Router::OpenRouter => match provider_tag(model).await {
+                Some(tag) => {
+                    let entry = provider_options
+                        .entry(tag)
+                        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                    if let Some(options) = entry.as_object_mut() {
+                        options.insert("prompt".to_string(), json!(prompt));
+                    }
                 }
+                None => eprintln!(
+                    "warning: could not determine the serving provider for {model}; ignoring --prompt"
+                ),
+            },
+            Router::EdenAI => {
+                params["prompt"] = json!(prompt);
             }
-            None => eprintln!(
-                "warning: could not determine the serving provider for {model}; ignoring --prompt"
-            ),
         }
     }
     if !provider_options.is_empty() {
         params["provider"] = json!({"options": provider_options});
     }
 
-    let client = openrouter::from_env().context("failed to create the OpenRouter client")?;
-    let transcription = client.transcription(&model);
+    let client = router
+        .client()
+        .with_context(|| format!("failed to create the {router} client"))?;
+    let transcription = client.transcription(model);
 
     let mut request = TranscriptionRequestBuilder::from_file(&args.audio_fn)
         .with_context(|| format!("failed to read {}", args.audio_fn.display()))?
@@ -106,7 +123,7 @@ async fn main() -> Result<()> {
         request = request.language(language.clone());
     }
 
-    println!("Transcribing with {model}...");
+    println!("Transcribing with {model_ref} ({router})...");
     let response = transcription
         .call(request.build())
         .await

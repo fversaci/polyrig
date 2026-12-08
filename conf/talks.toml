@@ -1,3 +1,24 @@
+# Model references: "[openrouter/]<model-id>" (the default router) or
+# "edenai/<model-id>" (bare vendor id from Eden AI's catalog, no ":nitro"
+# suffix there). Unprefixed ids use OpenRouter, so existing configs keep
+# working unchanged. Examples:
+#   model = "openrouter/deepseek/deepseek-v4-flash-0731:nitro"  (explicit OpenRouter)
+#   model = "deepseek/deepseek-v4-flash-0731:nitro"             (same, default router)
+#   model = "edenai/deepseek-v4-flash-0731"                     (Eden AI)
+#
+# additional_params are passed to the router's request body as-is:
+#   openrouter: tools = [{ type = "openrouter:datetime" }, { type = "openrouter:web_search" }],
+#               reasoning = { effort = "high" }, provider = { require_parameters = true },
+#               response_format = { type = "json_schema", json_schema = { ... } }
+#   edenai:     tools = [{ type = "edenai:web_search", parameters = { engine = "native" } }],
+#               reasoning_effort = "high",
+#               response_format = { type = "json_schema", json_schema = { ... } }
+#               (Eden has no provider.* routing params, no datetime tool.
+#                The web_search tool's default engine, linkup, is rejected by
+#                zero-data-retention org policies; engine = "native" uses the
+#                chat model's own built-in search instead.
+#                see docs/openrouter-to-edenai.md)
+
 [talks."Generic LLM"]
 system_prompt = "You are a helpful, harmless, and honest AI assistant. Your goal is to assist the user with a wide range of tasks, answer questions, and provide information to the best of your ability."
 prefix = ""

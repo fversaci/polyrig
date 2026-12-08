@@ -1,15 +1,26 @@
 id_whitelist = []
 
-# Optional: override default transcription model (OpenRouter)
+# Model references: "[openrouter/]<model-id>" (the default router) or
+# "edenai/<model-id>" (bare vendor id from Eden AI's catalog). The two
+# routers can be mixed freely, e.g. chat and STT on OpenRouter and TTS
+# on Eden AI. Unprefixed ids use OpenRouter.
+
+# Optional: override default transcription model.
+#   openrouter: "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
+#   edenai:     "edenai/whisper-large-v3-turbo", "edenai/voxtral-mini-transcribe-latest",
+#               "edenai/nova-3"
 # transcription_model = "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
 
-# Optional: override default TTS model (OpenRouter).
-# List the voices of any model with: polyrig get-tts-voices <model>
+# Optional: override default TTS model.
+# List the voices of any model with: polyrig get-tts-voices <model-ref>
+#   openrouter: "google/gemini-3.8-flash-lite-tts", "elevenlabs/eleven-v4-turbo"
+#   edenai:     "edenai/gemini-3.8-flash-lite-tts", "edenai/eleven_v4_turbo",
+#               "edenai/tts-1"
 # tts_model = "google/gemini-3.8-flash-lite-tts"
 
-# Optional: override the TTS voice (varies by model).
+# Optional: override the TTS voice (varies by model and router).
 # If omitted, a random voice supported by the TTS model is picked for
-# each new conversation (requires the OpenRouter models API; falls back
+# each new conversation (via the model's router voice API; falls back
 # to "Charon" when the lookup fails).
 # Gemini TTS voices are multilingual: they speak the language of the text.
 # tts_voice = "Charon"
@@ -18,5 +29,12 @@ id_whitelist = []
 # "pcm" (the default; what Gemini TTS models output) is encoded to Ogg/Opus before sending.
 # tts_format = "pcm"
 
-# Optional: maximum output tokens for TTS generation.
+# Optional: maximum output tokens for TTS generation (openrouter-routed
+# TTS models only; Eden AI's speech endpoint does not support it).
 # max_tts_tokens = 10000
+
+# Optional: Jina search API key for the client-side web_search tool.
+# Falls back to the JINA_API_KEY environment variable (env wins).
+# When a key is set, every talk can search the web autonomously (requests
+# carry the DNT header, so Jina neither caches nor logs them).
+# jina_api_key = "jina_..."

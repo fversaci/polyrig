@@ -19,6 +19,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use polyrig::bot_config;
 use polyrig::models;
+use polyrig::routers::Router;
 use polyrig::talks::Talk;
 use polyrig::talks::stream_messages;
 use termimad::MadSkin;
@@ -37,9 +38,11 @@ struct Args {
 enum Command {
     #[command(flatten)]
     Talk(Talk),
-    /// List the TTS voices supported by an OpenRouter TTS model
+    /// List the TTS voices supported by a TTS model (OpenRouter or Eden AI)
     GetTtsVoices {
-        /// OpenRouter TTS model id (defaults to tts_model in the config)
+        /// TTS model reference: `[openrouter/]<model-id>` (the default
+        /// router) or `edenai/<model-id>` (defaults to tts_model in the
+        /// config)
         model: Option<String>,
     },
 }
@@ -50,6 +53,7 @@ async fn print_tts_voices(model: Option<String>) -> Result<()> {
         Some(m) => m,
         None => bot_config::get_conf()?.tts_model,
     };
+    let router = Router::from_model_ref(&model);
     match models::supported_tts_voices(&model).await {
         Ok(voices) if !voices.is_empty() => {
             println!("Available voices for {model}:");
@@ -59,9 +63,9 @@ async fn print_tts_voices(model: Option<String>) -> Result<()> {
             Ok(())
         }
         Ok(_) => {
-            let available = models::tts_model_ids().await?;
+            let available = models::tts_model_ids(router).await?;
             Err(anyhow::anyhow!(
-                "Model '{model}' publishes no supported voices. Available TTS models:\n  {}",
+                "Model '{model}' publishes no supported voices. Available TTS models on {router}:\n  {}",
                 available.join("\n  ")
             ))
         }

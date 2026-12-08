@@ -20,13 +20,13 @@ use chrono::Duration;
 use chrono::prelude::*;
 use polyrig::bot_config;
 use polyrig::models::supported_tts_voices;
+use polyrig::routers::Router;
 use polyrig::talks::Talk; // get_response, stream_messages
 use polyrig::talks::lang_practice::{Lang, LangLevel};
 use polyrig::talks::stream_messages;
 use rand::RngExt;
 use rig_agent::agent::StreamingResult;
 use rig_core::audio_generation::AudioGenerationRequestBuilder;
-use rig_core::providers::openrouter;
 use rig_core::transcription::TranscriptionRequestBuilder;
 use std::collections::HashSet;
 use std::str::FromStr;
@@ -406,6 +406,7 @@ async fn start_talk(
                 presuff: conversation.presuff,
                 max_hist: conversation.max_hist,
                 voice_reply: my_state.voice_reply,
+                ignore_invalid_tool_calls: conversation.ignore_invalid_tool_calls,
                 transcription_model: my_state.transcription_model.clone(),
                 tts_model: my_state.tts_model.clone(),
                 tts_voice,
@@ -489,8 +490,9 @@ async fn do_talk_voice_with_dialogue(
     let transcription_model = my_state.transcription_model.clone();
 
     let transcription_result = tokio::spawn(async move {
-        let client = openrouter::from_env().map_err(|e| e.to_string())?;
-        let transcription = client.transcription(&transcription_model);
+        let (router, model) = Router::split_model_ref(&transcription_model);
+        let client = router.client().map_err(|e| e.to_string())?;
+        let transcription = client.transcription(model);
         let mut request =
             TranscriptionRequestBuilder::new(audio_data).filename(Some("voice.ogg".to_string()));
         if let Some(lang_code) = language {
@@ -538,7 +540,8 @@ async fn do_talk_voice_with_dialogue(
     do_talk(bot, dialogue, my_state, user_message, talk).await
 }
 
-/// Generates audio from text using OpenRouter TTS and sends it as a voice message.
+/// Generates audio from text using the configured router's TTS endpoint and
+/// sends it as a voice message.
 /// `tts_format` is "mp3" or "pcm": determines the response format and output file type.
 async fn send_voice_reply(
     bot: Bot,
@@ -558,10 +561,15 @@ async fn send_voice_reply(
     let tts_format = tts_format.to_string();
     let is_pcm = tts_format == "pcm";
     let tts_result = tokio::spawn(async move {
-        let client = openrouter::from_env().map_err(|e| e.to_string())?;
-        let tts = client.audio_generation(&tts_model);
+        let (router, model) = Router::split_model_ref(&tts_model);
+        let client = router.client().map_err(|e| e.to_string())?;
+        let tts = client.audio_generation(model);
         let mut params = serde_json::Map::new();
-        params.insert("max_output_tokens".into(), max_tts_tokens.into());
+        // `max_output_tokens` is an OpenRouter/Gemini passthrough; Eden AI's
+        // speech endpoint does not define it, so only send it there.
+        if router == Router::OpenRouter {
+            params.insert("max_output_tokens".into(), max_tts_tokens.into());
+        }
         if is_pcm {
             params.insert("response_format".into(), "pcm".into());
         }
@@ -634,6 +642,7 @@ async fn do_talk(
         max_hist: my_state.max_hist,
         history: my_state.history.clone(),
         pending_user_msg: None,
+        ignore_invalid_tool_calls: my_state.ignore_invalid_tool_calls,
     };
 
     let stream = temp_conv.stream_response(user_message).await;
@@ -663,6 +672,7 @@ async fn do_talk(
                 presuff: my_state.presuff,
                 max_hist: my_state.max_hist,
                 voice_reply: my_state.voice_reply,
+                ignore_invalid_tool_calls: my_state.ignore_invalid_tool_calls,
                 transcription_model: my_state.transcription_model.clone(),
                 tts_model: my_state.tts_model.clone(),
                 tts_voice: my_state.tts_voice.clone(),

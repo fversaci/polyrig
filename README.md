@@ -2,7 +2,7 @@
 
 ## Overview
 
-PolyRig is a Rust toolkit for language practice and processing. It provides interactive tools — a CLI chat, a Telegram bot with voice conversations, a subtitle translator, and two audio transcribers — mostly powered by LLMs via `rig-core` and OpenRouter.
+PolyRig is a Rust toolkit for language practice and processing. It provides interactive tools — a CLI chat, a Telegram bot with voice conversations, a subtitle translator, and two audio transcribers — mostly powered by LLMs via `rig-core`, routed through OpenRouter (the default) or [Eden AI](https://www.edenai.co) per model (see [Model references](#model-references)).
 
 1.  **CLI (`polyrig`)**: An interactive command-line interface for generic chat and language practice.
 2.  **Telegram Bot (`polyrig-bot`)**: A Telegram bot for interacting with the LLM. Supports **voice conversations** for language practice — send audio messages to practice a foreign language, and optionally receive voice replies from the model.
@@ -28,11 +28,26 @@ export OPENAI_API_KEY="your_openai_api_key_here"
 
 All other binaries, including `speech-to-text-rig`, use `OPENROUTER_API_KEY` as shown above.
 
+### Model references
+
+Models are referenced as `[<router>/]<model-id>`:
+
+- `openrouter/<model-id>` or a bare `<model-id>` (with an OpenRouter-style id) → OpenRouter; existing configs keep working unchanged.
+- `edenai/<model-id>` → [Eden AI](https://www.edenai.co), whose ids are bare vendor slugs (e.g. `edenai/deepseek-v4-flash-0731`, no `:nitro` suffix).
+
+This syntax works in `talks.toml` (`model`), `defaults.toml` (`transcription_model`, `tts_model`) and `speech-to-text-rig --model`, so each subsystem can use either router independently. `additional_params` are sent to the router's request body as-is: keep OpenRouter-only keys (`provider.*`, `openrouter:*` tools, `reasoning`) out of edenai-routed talks, and use Eden's equivalents (`reasoning_effort`, the `edenai:web_search` tool, `routing`). See `docs/openrouter-to-edenai.md` for details.
+
+Eden AI needs `EDENAI_API_KEY` (falls back to `OPENAI_API_KEY`) and optionally `EDENAI_BASE_URL` (default `https://api.edenai.run/v3`; falls back to `OPENAI_BASE_URL`; use `https://api.eu.edenai.run/v3` for EU data residency). A missing key only errors when an edenai-routed model is actually used.
+
+### Web search (autonomous)
+
+Every talk (CLI and Telegram bot) can search the web autonomously through a client-side `web_search` tool: the model decides when to search, and the tool queries [Jina's search API](https://jina.ai/?sui=apikey) against its **EU endpoint** (`eu-s-beta.jina.ai`) with the `DNT` header (requests are neither cached nor tracked, and Jina does not train on API traffic). Enable it by setting `JINA_API_KEY` (or `jina_api_key` in `defaults.toml`); without a key the tool is simply not attached. The endpoint can be switched to Jina's global `https://s.jina.ai` with `JINA_SEARCH_BASE_URL`.
+
 ### Talk Configuration (`talks.toml` in the config directory)
 
 The behavior of the different "Talks" (conversation modes) is defined in `talks.toml` inside the config directory (`~/.config/polyrig/` on Linux). On first run, the bundled template is copied there automatically. This file specifies:
 - **System Prompt**: The instructions given to the model.
-- **Model**: The specific LLM to use (e.g., `deepseek/deepseek-v4-flash:nitro`, `google/gemma-4-26b-a4b-it:nitro`).
+- **Model**: The model reference (e.g., `deepseek/deepseek-v4-flash:nitro` on OpenRouter, `edenai/gemma-4-26b-a4b-it` on Eden AI).
 - **Parameters**: Settings like temperature, history length, and message delimiters.
 
 ### Bot Configuration (`defaults.toml` in the config directory)
@@ -50,6 +65,7 @@ id_whitelist = [
 
 # Optional: override the TTS model (used for voice replies)
 # tts_model = "google/gemini-3.8-flash-lite-tts"
+# tts_model = "edenai/gemini-3.8-flash-lite-tts"
 
 # Optional: override the TTS voice (varies by model).
 # If omitted, a random voice supported by the TTS model is picked for each
@@ -95,8 +111,9 @@ polyrig language-practice german advanced
 # Voices of the model configured in defaults.toml (tts_model)
 polyrig get-tts-voices
 
-# Voices of a specific model
+# Voices of a specific model, on either router
 polyrig get-tts-voices elevenlabs/eleven-v4-turbo
+polyrig get-tts-voices edenai/tts-1
 ```
 
 After each response, an **interactive scrollable markdown view** of the full conversation is displayed. Use `↑`/`↓`, `PgUp`/`PgDn`, `j`/`k`, or the mouse wheel to scroll. Press `q` or `Esc` to exit. The latest response is re-rendered with markdown formatting after exiting the scroll view.
@@ -113,7 +130,7 @@ TELOXIDE_TOKEN="your_telegram_bot_token" polyrig-bot
 
 The bot supports **full voice conversations** — ideal for practicing a foreign language:
 
-- **Send voice messages** (audio) to the bot — they are automatically transcribed using the configured OpenRouter transcription model (default: `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b`) and sent to the LLM.
+- **Send voice messages** (audio) to the bot — they are automatically transcribed using the configured transcription model (default: `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b` on OpenRouter) and sent to the LLM.
 - **Receive voice replies** — when enabled, the bot generates spoken responses using text-to-speech, so you can listen instead of reading.
 - Choose any language and proficiency level (e.g., German Advanced) for targeted practice with grammar correction.
 
@@ -167,7 +184,7 @@ speech-to-text --help
 
 ### 5. Speech to Text via OpenRouter (`speech-to-text-rig`)
 
-Transcribe audio through OpenRouter using only `OPENROUTER_API_KEY`. The default output is verbose JSON containing the text plus segment and word timings.
+Transcribe audio through OpenRouter (or Eden AI) using `OPENROUTER_API_KEY` (plus `EDENAI_API_KEY` for edenai-routed models). The default output is verbose JSON containing the text plus segment and word timings.
 
 **Transcription:**
 ```bash
@@ -184,7 +201,7 @@ speech-to-text-rig input.mp3 output.srt --srt
 speech-to-text-rig input.mp3 output.json --diarize
 ```
 
-Use `--model` to choose another OpenRouter speech-to-text model, `--language` for the audio's ISO-639-1 code, and `--prompt` to guide transcription style (sent as a provider-native option).
+Use `--model` to choose another speech-to-text model via a model reference (e.g. `edenai/whisper-large-v3-turbo`), `--language` for the audio's ISO-639-1 code, and `--prompt` to guide transcription style (a top-level request field on Eden AI, a provider-native option on OpenRouter). `--diarize` defaults to `microsoft/mai-transcribe-2` with Azure diarization on OpenRouter and sends `diarize: true` on Eden AI.
 
 For more options, run:
 ```bash

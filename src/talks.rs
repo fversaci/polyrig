@@ -17,6 +17,7 @@
 pub mod lang_practice;
 
 use crate::config;
+use crate::routers::Router;
 use anyhow::{Error, Result};
 use async_stream::stream;
 use clap::Subcommand;
@@ -25,8 +26,8 @@ use rig_agent::Agent;
 use rig_agent::AgentBuilder;
 use rig_agent::agent::MultiTurnStreamItem;
 use rig_agent::agent::StreamingResult;
+use rig_agent::run::UnhandledInvalidToolCall;
 use rig_core::message::Message;
-use rig_core::providers::openrouter;
 use rig_core::streaming::Item;
 use rig_core::streaming::StreamEvent;
 use serde::Deserialize;
@@ -61,6 +62,10 @@ pub struct Conversation {
     pub max_hist: Option<usize>, // Maximum history length for conversation
     pub history: Vec<Message>,   // Message history
     pub pending_user_msg: Option<Message>, // User message waiting for assistant response
+    /// Eden AI executes `edenai:*` server tools (e.g. native web search) on
+    /// its side but still surfaces the tool call in the SSE stream; rig-agent
+    /// would otherwise fail the run with "unknown or disallowed tool".
+    pub ignore_invalid_tool_calls: bool,
 }
 
 /// Converts a streaming completion result into a stream of string chunks.
@@ -115,11 +120,11 @@ impl Conversation {
 
         // Get stream from agent
         // Pass history *without* the current message to avoid duplication
-        let stream = self
-            .agent
-            .prompt(full_message)
-            .history(self.history.clone())
-            .stream();
+        let mut runner = self.agent.prompt(full_message);
+        if self.ignore_invalid_tool_calls {
+            runner = runner.unhandled_invalid_tool_call(UnhandledInvalidToolCall::Ignore);
+        }
+        let stream = runner.history(self.history.clone()).stream();
 
         // Store user message as pending until the stream is successfully processed
         self.pending_user_msg = Some(user_msg);
@@ -171,8 +176,9 @@ impl Talk {
             .get(&talk_name)
             .ok_or_else(|| Error::msg(format!("Talk '{}' not found in config", talk_name)))?;
 
-        let client = openrouter::from_env()?;
-        let mut builder = AgentBuilder::new(client.chat(&talk_config.model));
+        let (router, model) = Router::split_model_ref(&talk_config.model);
+        let client = router.client()?;
+        let mut builder = AgentBuilder::new(client.chat(model));
         if let Some(temp) = talk_config.temperature {
             builder = builder.temperature(temp);
         }
@@ -180,6 +186,7 @@ impl Talk {
         if let Some(params) = &talk_config.additional_params {
             builder = builder.additional_params(params.clone());
         }
+        builder = crate::web_search::attach(builder);
 
         // Interpolate variables in system_prompt and first_msg
         let mut system_prompt = talk_config.system_prompt.clone();
@@ -230,6 +237,7 @@ impl Talk {
             max_hist: talk_config.max_hist,
             history,
             pending_user_msg: None,
+            ignore_invalid_tool_calls: router == Router::EdenAI,
         })
     }
     /// Checks if the talk type is supported by the Telegram bot.

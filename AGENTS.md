@@ -2,13 +2,17 @@
 
 ## Project Overview
 
-PolyRig is a Rust project providing LLM-powered conversational interfaces via `rig-core` (using OpenRouter). It consists of a core library and five binaries:
+PolyRig is a Rust project providing LLM-powered conversational interfaces via `rig-core`. Model traffic is routed through configurable routers: OpenRouter (the default, backward compatible for unprefixed model ids) or Eden AI (selected with an `edenai/` prefix on a model reference — see "Model references" below). It consists of a core library and five binaries:
 
-1. **CLI (`polyrig`)**: Interactive command-line interface for generic chat and language practice. Also provides `polyrig get-tts-voices [MODEL]` to list the TTS voices supported by an OpenRouter TTS model (default: the `tts_model` from `defaults.toml`).
+1. **CLI (`polyrig`)**: Interactive command-line interface for generic chat and language practice. Also provides `polyrig get-tts-voices [MODEL_REF]` to list the TTS voices supported by a TTS model on either router (default: the `tts_model` from `defaults.toml`).
 2. **Telegram Bot (`polyrig-bot`)**: Telegram bot for LLM interaction.
 3. **Subtitle Translator (`translate-subs`)**: CLI tool to translate `.srt` subtitle files.
 4. **Speech to Text (`speech-to-text`)**: CLI tool to transcribe/translate audio using OpenAI's Whisper.
-5. **Speech to Text via OpenRouter (`speech-to-text-rig`)**: CLI tool to transcribe audio through OpenRouter with verbose segments/words, optional speaker diarization, and client-side SRT rendering.
+5. **Speech to Text via OpenRouter (`speech-to-text-rig`)**: CLI tool to transcribe audio through OpenRouter (or Eden AI with `--model edenai/...`) with verbose segments/words, optional speaker diarization, and client-side SRT rendering.
+
+### Model references
+
+A *model reference* is `[<router>/]<model-id>`: `openrouter/...` and `edenai/...` select the router, anything else is an OpenRouter model id (backward-compatible default). This syntax is accepted in `talks.toml` (`model`), `defaults.toml` (`transcription_model`, `tts_model`), and `speech-to-text-rig --model`. Eden AI model ids are bare vendor slugs (no `:nitro` suffix, no `provider/` scope). `additional_params` are passed to the router's request body as-is, so OpenRouter-only keys (`provider.*`, `openrouter:*` tools, `reasoning`) and Eden AI keys (`reasoning_effort`, `edenai:web_search` tool, `routing`) must be kept per-router; the bot's `max_output_tokens` TTS parameter is only attached for openrouter-routed TTS models. See `docs/openrouter-to-edenai.md`.
 
 ## Essential Commands
 
@@ -58,8 +62,12 @@ polyrig language-practice german b2
 
 ## Environment Variables
 
-- **`OPENROUTER_API_KEY`**: Required for all binaries except `speech-to-text`. Set this to use OpenRouter models.
-- **`OPENAI_API_KEY`**: Required only for `speech-to-text` (uses OpenAI Whisper directly).
+- **`OPENROUTER_API_KEY`**: Required whenever an OpenRouter-routed model is used (the default; all binaries except `speech-to-text`).
+- **`OPENAI_API_KEY`**: Required only for `speech-to-text` (uses OpenAI Whisper directly). Also serves as the fallback API key for the edenai router.
+- **`EDENAI_API_KEY`**: Optional; only needed when an `edenai/`-prefixed model reference is used. Falls back to `OPENAI_API_KEY` when unset.
+- **`EDENAI_BASE_URL`**: Optional override of Eden AI's base URL (default `https://api.edenai.run/v3`; use `https://api.eu.edenai.run/v3` for EU data residency). Falls back to `OPENAI_BASE_URL` when unset.
+- **`JINA_API_KEY`**: Optional; key for the Jina-backed client-side `web_search` tool (falls back to `jina_api_key` in `defaults.toml`; env wins). When set, every talk can search the web autonomously; without it the tool is not attached. Get a key for free: https://jina.ai/?sui=apikey.
+- **`JINA_SEARCH_BASE_URL`**: Optional override of the Jina search endpoint. Defaults to the EU beta host `https://eu-s-beta.jina.ai` (all infrastructure and data processing within EU jurisdiction; requests carry `DNT: 1`, so Jina neither caches nor tracks them). The global endpoint is `https://s.jina.ai`.
 - **`TELOXIDE_TOKEN`**: Required for the Telegram bot (from BotFather).
 - **`POLYRIG_CONFIG_DIR`**: Overrides the config directory (default: `~/.config/polyrig/` on Linux).
 - **`RUST_LOG`**: Controls logging level (e.g., `info`, `debug`).
@@ -73,30 +81,33 @@ Configuration lives in the standard config directory (`~/.config/polyrig/` on Li
 Defines system prompts, models, and parameters for each conversation mode ("Talk"). Key fields:
 
 - `system_prompt`: Instructions for the model (supports `{lang}` and `{level}` interpolation for language practice)
-- `model`: Model identifier (e.g., `deepseek/deepseek-v4-flash:nitro`, `google/gemma-4-26b-a4b-it:nitro`)
+- `model`: Model reference `[<router>/]<model-id>` (e.g., `deepseek/deepseek-v4-flash:nitro`, `edenai/gemma-4-26b-a4b-it`; unprefixed ids use OpenRouter)
 - `prefix`/`suffix`: Delimiters added to user messages (used for language practice to wrap text in `<correct_me>` tags)
 - `max_hist`: Maximum conversation history length (0 = no history)
 - `first_msg`: Optional initial message shown to the user on startup
 - `generate_response`: If `true`, generates an initial response on startup by sending a trigger message to the model
 - `temperature`: Model temperature (optional)
-- `additional_params`: Extra parameters like `response_format` for JSON schema enforcement
+- `additional_params`: Extra parameters passed to the router's request body as-is (e.g., `response_format` for JSON schema enforcement; OpenRouter-only keys like `provider.require_parameters` must be dropped for edenai-routed models)
 
 ### `defaults.toml` (in the config directory)
 
 Bot-specific settings:
 
 - `id_whitelist`: List of allowed Telegram user IDs. An empty list blocks all access; at least one ID must be present. Created automatically on first run from the bundled `defaults.toml.template`.
-- `transcription_model`: Model for voice message transcription (default: `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b`).
-- `tts_model`: Model for voice reply generation (default: `google/gemini-3.8-flash-lite-tts`, which outputs raw PCM).
+- `transcription_model`: Model reference for voice message transcription (default: `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b`).
+- `tts_model`: Model reference for voice reply generation (default: `google/gemini-3.8-flash-lite-tts`, which outputs raw PCM).
 - `tts_format`: TTS response format, "mp3" or "pcm" (default: "pcm"). PCM output is encoded to Ogg/Opus before being sent to Telegram.
-- `tts_voice`: Optional voice name for TTS output. When omitted, a random voice supported by the TTS model is picked for each new conversation (requires the OpenRouter models API; falls back to `Charon` on failure). Available voices for a model can be listed with `polyrig get-tts-voices [MODEL]`.
+- `tts_voice`: Optional voice name for TTS output. When omitted, a random voice supported by the TTS model is picked for each new conversation (via the model's router voice API; falls back to `Charon` on failure). Available voices for a model can be listed with `polyrig get-tts-voices [MODEL_REF]`.
+- `jina_api_key`: Optional Jina search API key enabling the client-side `web_search` tool on every talk (the `JINA_API_KEY` environment variable takes precedence).
 
 ## Architecture & Data Flow
 
 ### Core Library (`src/lib.rs`, `src/talks.rs`, `src/config.rs`)
 
 - **`config` module**: Resolves the config directory (`~/.config/polyrig/` via the `dirs` crate, overridable with `POLYRIG_CONFIG_DIR`), embeds the bundled templates with `include_str!`, and installs them on first run via `ensure_config()` (never overwriting existing files, migrating a legacy `conf/defaults.toml`).
-- **`models` module** (`src/models.rs`): Queries the OpenRouter models API (`GET /api/v1/models?output_modalities=speech`) for TTS voice discovery: `supported_tts_voices(model)` and `tts_model_ids()`.
+- **`models` module** (`src/models.rs`): TTS voice discovery per router: OpenRouter keeps the public models API (`GET /api/v1/models?output_modalities=speech`, `supported_voices` field); Eden AI uses the public `GET /v3/audio/speech/models` catalog and `GET /v3/audio/voices?model=<provider>/<id>` (the bare catalog id is resolved to the `provider/model` form through the model's `endpoints[].id`). Entry points: `supported_tts_voices(model_ref)` and `tts_model_ids(router)`.
+- **`web_search` module** (`src/web_search.rs`): client-side tool the model can call autonomously on every talk (CLI and bot). Backed by Jina's search API in its documented POST JSON form (`{"q": ...}`, `Accept: application/json`), against the EU beta endpoint by default, with `DNT: 1` (no caching/tracking; Jina does not train on API traffic). Results are rendered as a compact source-attributed block (per-result excerpt caps, overall context cap), and the agent gets extra turns for the search exchange. Attached only when a key resolves (env `JINA_API_KEY`, else `jina_api_key` in `defaults.toml`); the endpoint can be overridden with `JINA_SEARCH_BASE_URL`.
+- **`routers` module** (`src/routers.rs`): Dual-router support. `Router::split_model_ref(model_ref)` splits `[<router>/]<model-id>` into a `Router` and the bare model id (unknown prefixes fall through to the default OpenRouter router verbatim); `Router::client()` builds the rig `OpenAI` client per router (OpenRouter via `openrouter::from_env()`; Eden AI via the stock OpenAI provider pointed at `EDENAI_BASE_URL`/`OPENAI_BASE_URL`/`https://api.edenai.run/v3` with `EDENAI_API_KEY`/`OPENAI_API_KEY`). Has unit tests for the parser.
 - **`bot_config` module** (`src/bot_config.rs`): Shared `BotConfig` struct for `defaults.toml` (used by both `polyrig` and `polyrig-bot`), with optional `tts_voice` and the `DEFAULT_TTS_VOICE` fallback constant.
 - **`Talk` enum**: Defines conversation modes (`Generic`, `LanguagePractice`, `TranslateSubs`). Derives `clap::Subcommand` for CLI argument parsing.
 - **`Conversation` struct**: Manages agent, message history, and streaming. Key methods:
@@ -142,12 +153,12 @@ Bot-specific settings:
 
 ### Speech to Text via OpenRouter (`src/bin/speech-to-text-rig.rs`)
 
-- Uses `rig-core`'s OpenRouter transcription driver with `OPENROUTER_API_KEY` only.
+- Uses `rig-core`'s transcription driver; `--model` accepts a model reference (`[openrouter/]<slug>` or `edenai/<id>`), defaulting to OpenRouter.
 - Requests `verbose_json` with segment and word granularities; writes the normalized response as pretty JSON by default.
 - `--srt` renders SubRip locally from segments (cue numbers are 1-based indices; speaker labels are prefixed when present).
-- `--diarize` sends the Azure diarization provider option and defaults to `microsoft/mai-transcribe-2` unless `--model` is set.
-- `--prompt` is sent as a provider-native option under the serving provider tag discovered through OpenRouter's endpoints API (warned and ignored when the tag cannot be determined).
-- Default model: `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b`; `--to-eng` is not supported.
+- `--diarize` defaults to `openrouter/microsoft/mai-transcribe-2` with the Azure diarization provider option on OpenRouter; on Eden AI it sends a top-level `diarize: true` field instead.
+- `--prompt` is a top-level request field on Eden AI; on OpenRouter it is sent as a provider-native option under the serving provider tag discovered through OpenRouter's endpoints API (warned and ignored when the tag cannot be determined).
+- Default model: `openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b`; `--to-eng` is not supported.
 
 ## Code Patterns & Conventions
 
@@ -211,22 +222,24 @@ The transcription uses `gpt-4o-transcribe-diarize` model (not standard Whisper) 
 
 ### 9. No Test Suite
 
-The subsystem-specific unit tests live beside the code; `speech-to-text-rig` has tests for SRT timestamp/cue rendering. Run them with `cargo test --bin speech-to-text-rig`. All other validation is manual or through runtime usage.
+The subsystem-specific unit tests live beside the code; `speech-to-text-rig` has tests for SRT timestamp/cue rendering, and `src/routers.rs` / `src/web_search.rs` have tests for the model-reference parser and the search tool. Run them with `cargo test` (or `cargo test --bin speech-to-text-rig`). All other validation is manual or through runtime usage.
 
 ## File Structure
 
 ```
 src/
 ├── config.rs                       # Config dir resolution, embedded templates, first-run setup
-├── models.rs                       # OpenRouter models API helpers (TTS voice discovery)
+├── models.rs                       # TTS voice discovery per router (OpenRouter + Eden AI catalogs)
+├── routers.rs                      # Dual-router model references and per-router rig clients
+├── web_search.rs                   # Client-side Jina web_search tool (autonomous search)
 ├── bot_config.rs                   # Shared BotConfig (defaults.toml) and TTS voice fallback
-├── lib.rs                          # Library root (exports bot_config, config, models, talks)
+├── lib.rs                          # Library root (exports bot_config, config, models, routers, talks, web_search)
 ├── talks.rs                        # Core: Talk enum, Conversation struct, streaming
 └── talks/
     └── lang_practice.rs            # Lang and LangLevel enums
 src/bin/
 ├── speech-to-text.rs               # Speech-to-text binary (OpenAI direct)
-├── speech-to-text-rig.rs           # Speech-to-text binary (OpenRouter via rig)
+├── speech-to-text-rig.rs           # Speech-to-text binary (OpenRouter/Eden AI via rig)
 ├── translate-subs.rs               # Subtitle translator binary
 └── polyrig/
     ├── main.rs                     # CLI binary entry point
@@ -247,7 +260,7 @@ docs/
 
 Key crates:
 
-- **`rig-core`**: LLM abstraction layer (OpenRouter provider). Supports chat, transcription, and TTS/audio generation. Requires the `audio`, `image`, and `reqwest` features.
+- **`rig-core`**: LLM abstraction layer. Chat, transcription, and TTS/audio generation run through its OpenAI-shaped clients: the OpenRouter provider (default router) and the stock OpenAI provider repointed at Eden AI (edenai router). Requires the `audio`, `image`, and `reqwest` features.
 - **`rig-agent`**: Agent runtime (`Agent`, `AgentBuilder`, streaming) used by the library and binaries.
 - **`async-openai`**: Direct OpenAI API client (for speech-to-text binary).
 - **`teloxide`**: Telegram bot framework.
@@ -266,4 +279,4 @@ Key crates:
 - **`termimad`**: Markdown rendering and interactive scrollable views (CLI).
 - **`async-stream`**: Async stream macros.
 - **`rand`**: Random label generation for subtitle translation; random TTS voice selection per conversation.
-- **`reqwest`**: HTTP client for the OpenRouter models API (TTS voice discovery).
+- **`reqwest`**: HTTP client for the OpenRouter models API and the Eden AI public catalogs (TTS voice discovery).

@@ -17,4 +17,6 @@
 pub mod bot_config;
 pub mod config;
 pub mod models;
+pub mod routers;
 pub mod talks;
+pub mod web_search;
