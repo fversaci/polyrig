@@ -24,8 +24,8 @@ use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 
-const DEFAULT_MODEL: &str = "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b";
-const DIARIZATION_MODEL: &str = "microsoft/mai-transcribe-2";
+const DEFAULT_MODEL: &str = "openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b";
+const DIARIZATION_MODEL: &str = "openrouter/microsoft/mai-transcribe-2";
 const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
 
 #[derive(Parser, Debug)]
@@ -35,8 +35,8 @@ struct Args {
     audio_fn: PathBuf,
     /// Output text file (JSON by default, SubRip with --srt)
     out_txt: PathBuf,
-    /// Transcription model reference: `[openrouter/]<model-slug>` (the
-    /// default router) or `edenai/<model-id>`
+    /// Transcription model reference: `openrouter/<model-slug>` or
+    /// `edenai/<model-id>` (the router prefix is mandatory)
     #[arg(long)]
     model: Option<String>,
     /// Produce SubRip SRT output from verbose segments
@@ -61,12 +61,12 @@ async fn main() -> Result<()> {
 
     let model_ref = args.model.clone().unwrap_or_else(|| {
         if args.diarize {
-            format!("openrouter/{DIARIZATION_MODEL}")
+            DIARIZATION_MODEL.to_string()
         } else {
-            format!("openrouter/{DEFAULT_MODEL}")
+            DEFAULT_MODEL.to_string()
         }
     });
-    let (router, model) = Router::split_model_ref(&model_ref);
+    let (router, model) = Router::split_model_ref(&model_ref)?;
 
     let mut params = json!({
         "response_format": "verbose_json",

@@ -40,8 +40,8 @@ enum Command {
     Talk(Talk),
     /// List the TTS voices supported by a TTS model (OpenRouter or Eden AI)
     GetTtsVoices {
-        /// TTS model reference: `[openrouter/]<model-id>` (the default
-        /// router) or `edenai/<model-id>` (defaults to tts_model in the
+        /// TTS model reference: `openrouter/<model-id>` or `edenai/<model-id>`
+        /// (the router prefix is mandatory; defaults to tts_model in the
         /// config)
         model: Option<String>,
     },
@@ -53,7 +53,7 @@ async fn print_tts_voices(model: Option<String>) -> Result<()> {
         Some(m) => m,
         None => bot_config::get_conf()?.tts_model,
     };
-    let router = Router::from_model_ref(&model);
+    let router = Router::from_model_ref(&model)?;
     match models::supported_tts_voices(&model).await {
         Ok(voices) if !voices.is_empty() => {
             println!("Available voices for {model}:");

@@ -29,7 +29,8 @@ polyrig/
 ├── src/
 │   ├── lib.rs                  # Library root (exports `config`, `models`, `talks`, `bot_config`)
 │   ├── config.rs               # Config dir resolution + first-run template install
-│   ├── models.rs               # OpenRouter models API helpers (TTS voice discovery)
+│   ├── models.rs               # Per-router TTS voice/model discovery (OpenRouter + Eden AI)
+│   ├── routers.rs              # Router parsing (`openrouter/`, `edenai/` prefixes) + per-router clients
 │   ├── bot_config.rs           # Shared BotConfig (defaults.toml) + voice fallback const
 │   ├── talks.rs                # Core: Talk enum, Conversation, streaming
 │   ├── talks/lang_practice.rs  # Lang, LangLevel enums
@@ -109,7 +110,7 @@ Both are private structs in `talks.rs:39-55`. `TalksConfig` wraps a `HashMap<Str
 | `max_hist` | `Option<usize>` | Max conversation history length; `None` = no limit |
 | `first_msg` | `Option<String>` | Optional initial message shown on startup |
 | `generate_response` | `bool` | If `true`, sends a trigger message and waits for the first LLM response |
-| `model` | `String` | Model identifier (e.g., `deepseek/deepseek-v4-flash:nitro`) |
+| `model` | `String` | Model reference with mandatory router prefix (e.g., `openrouter/deepseek/deepseek-v4-flash:nitro`, `edenai/gemma-4-26b-a4b-it`) |
 | `temperature` | `Option<f64>` | Optional model temperature |
 | `additional_params` | `Option<serde_json::Value>` | Extra parameters (e.g., JSON schema for strict output) |
 
@@ -297,8 +298,8 @@ The bot is built on [teloxide](https://docs.rs/teloxide), which provides a DSL f
 ```rust
 pub struct BotConfig {                          // Defined in the shared library (src/bot_config.rs)
     id_whitelist: HashSet<ChatId>,  // Empty list blocks all access
-    transcription_model: String,    // Default: nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b
-    tts_model: String,              // Default: google/gemini-3.8-flash-lite-tts (outputs pcm)
+    transcription_model: String,    // Default: openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b
+    tts_model: String,              // Default: openrouter/google/gemini-3.8-flash-lite-tts (outputs pcm)
     tts_voice: Option<String>,      // None: random supported voice per conversation
     tts_format: String,             // Default: "pcm"
     max_tts_tokens: u64,            // Default: 10000
@@ -610,7 +611,7 @@ This binary uses rig-core's OpenRouter transcription driver, so it requires only
 |------|------|--------|
 | Verbose JSON (default) | none | Pretty-printed normalized response with text, segments, words, usage, and raw provider document |
 | SubRip | `--srt` | Cue numbers from segment indices; speaker labels prefixed when present |
-| Diarization | `--diarize` | Azure diarization option; defaults to `microsoft/mai-transcribe-2` |
+| Diarization | `--diarize` | Azure diarization option; defaults to `openrouter/microsoft/mai-transcribe-2` |
 
 `--prompt` is not sent at the top level (the OpenRouter JSON route rejects it); it is nested under `provider.options.<tag>`, where the tag comes from OpenRouter's endpoints API. If the tag cannot be determined, the prompt is ignored with a warning. `--to-eng` is intentionally unsupported.
 
@@ -701,7 +702,7 @@ suffix = ""
 max_hist = 40
 first_msg = "Hey there! What's on your mind?"
 generate_response = false
-model = "deepseek/deepseek-v4-flash:nitro"
+model = "openrouter/deepseek/deepseek-v4-flash:nitro"
 
 [talks."Language Practice"]
 system_prompt = "You are PolyRig, an AI language tutor..."
@@ -711,7 +712,7 @@ max_hist = 100
 first_msg = "Let's practice! You can now send your first message in {lang}."
 generate_response = false
 temperature = 0.2
-model = "google/gemma-4-26b-a4b-it:nitro"
+model = "openrouter/google/gemma-4-26b-a4b-it:nitro"
 
 [talks."Translate Subtitles"]
 system_prompt = "You are PolyRig, an expert AI for translating movie subtitles."
@@ -721,15 +722,15 @@ max_hist = 4
 generate_response = false
 temperature = 0.1
 additional_params = { response_format = { type = "json_schema", ... } }
-model = "google/gemini-2.5-flash-lite-preview-09-2025"
+model = "openrouter/google/gemini-2.5-flash-lite-preview-09-2025"
 ```
 
 ### 9.2 `defaults.toml` (config directory, installed from bundled `defaults.toml.template`)
 
 ```toml
 id_whitelist = []           # Set to your Telegram ChatId
-transcription_model = "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
-tts_model = "google/gemini-3.8-flash-lite-tts"
+transcription_model = "openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
+tts_model = "openrouter/google/gemini-3.8-flash-lite-tts"
 tts_format = "pcm"
 max_tts_tokens = 10000
 # tts_voice: optional. When omitted, a random voice supported by the
@@ -793,7 +794,7 @@ The `MAX_TG_CHARS` constant (4000) is respected by splitting long messages at se
 
 ### 11.6 Speech-to-Text Model Choice
 
-When outputting JSON (default), the OpenAI-direct binary uses `gpt-4o-transcribe-diarize` instead of `whisper-1`. This model provides speaker diarization (identifying different speakers) in its output, which is useful for multi-speaker audio. The `--to-eng` translation path uses standard `whisper-1`. The OpenRouter binary (`speech-to-text-rig`) instead defaults to `nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b` and renders SRT locally from verbose segments.
+When outputting JSON (default), the OpenAI-direct binary uses `gpt-4o-transcribe-diarize` instead of `whisper-1`. This model provides speaker diarization (identifying different speakers) in its output, which is useful for multi-speaker audio. The `--to-eng` translation path uses standard `whisper-1`. The OpenRouter binary (`speech-to-text-rig`) instead defaults to `openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b` and renders SRT locally from verbose segments.
 
 ---
 

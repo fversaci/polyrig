@@ -38,12 +38,13 @@ struct EdenListResponse {
 }
 
 /// Returns the list of voices supported by the given TTS model reference
-/// (`[openrouter/]<model-id>` or `edenai/<model-id>`).
+/// (`openrouter/<model-id>` or `edenai/<model-id>`; the router prefix is
+/// mandatory).
 ///
 /// Returns an empty list when the model exists but publishes no voices
 /// (e.g. voice-cloning models, or Eden models with no registered voices).
 pub async fn supported_tts_voices(model_ref: &str) -> Result<Vec<String>> {
-    let (router, model) = Router::split_model_ref(model_ref);
+    let (router, model) = Router::split_model_ref(model_ref)?;
     match router {
         Router::OpenRouter => {
             let models = openrouter_speech_models().await?;

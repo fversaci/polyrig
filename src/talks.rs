@@ -176,7 +176,8 @@ impl Talk {
             .get(&talk_name)
             .ok_or_else(|| Error::msg(format!("Talk '{}' not found in config", talk_name)))?;
 
-        let (router, model) = Router::split_model_ref(&talk_config.model);
+        let (router, model) = Router::split_model_ref(&talk_config.model)
+            .map_err(|e| Error::msg(format!("talk '{talk_name}' has an invalid model: {e}")))?;
         let client = router.client()?;
         let mut builder = AgentBuilder::new(client.chat(model));
         if let Some(temp) = talk_config.temperature {

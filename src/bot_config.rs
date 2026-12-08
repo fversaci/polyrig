@@ -55,11 +55,11 @@ pub struct BotConfig {
 }
 
 fn default_transcription_model() -> String {
-    "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b".to_string()
+    "openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b".to_string()
 }
 
 pub fn default_tts_model() -> String {
-    "google/gemini-3.8-flash-lite-tts".to_string()
+    "openrouter/google/gemini-3.8-flash-lite-tts".to_string()
 }
 
 fn default_tts_format() -> String {

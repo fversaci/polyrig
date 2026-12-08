@@ -1,22 +1,22 @@
 id_whitelist = []
 
-# Model references: "[openrouter/]<model-id>" (the default router) or
-# "edenai/<model-id>" (bare vendor id from Eden AI's catalog). The two
-# routers can be mixed freely, e.g. chat and STT on OpenRouter and TTS
-# on Eden AI. Unprefixed ids use OpenRouter.
+# Model references: "openrouter/<model-id>" or "edenai/<model-id>". The
+# router prefix is mandatory (bare ids are rejected). The two routers
+# can be mixed freely, e.g. chat and STT on OpenRouter and TTS on Eden AI.
 
 # Optional: override default transcription model.
-#   openrouter: "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
+#   openrouter: "openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
 #   edenai:     "edenai/whisper-large-v3-turbo", "edenai/voxtral-mini-transcribe-latest",
 #               "edenai/nova-3"
-# transcription_model = "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
+# transcription_model = "openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
 
 # Optional: override default TTS model.
 # List the voices of any model with: polyrig get-tts-voices <model-ref>
-#   openrouter: "google/gemini-3.8-flash-lite-tts", "elevenlabs/eleven-v4-turbo"
+#   openrouter: "openrouter/google/gemini-3.8-flash-lite-tts",
+#               "openrouter/elevenlabs/eleven-v4-turbo"
 #   edenai:     "edenai/gemini-3.8-flash-lite-tts", "edenai/eleven_v4_turbo",
 #               "edenai/tts-1"
-# tts_model = "google/gemini-3.8-flash-lite-tts"
+# tts_model = "openrouter/google/gemini-3.8-flash-lite-tts"
 
 # Optional: override the TTS voice (varies by model and router).
 # If omitted, a random voice supported by the TTS model is picked for

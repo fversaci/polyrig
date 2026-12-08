@@ -490,7 +490,8 @@ async fn do_talk_voice_with_dialogue(
     let transcription_model = my_state.transcription_model.clone();
 
     let transcription_result = tokio::spawn(async move {
-        let (router, model) = Router::split_model_ref(&transcription_model);
+        let (router, model) =
+            Router::split_model_ref(&transcription_model).map_err(|e| e.to_string())?;
         let client = router.client().map_err(|e| e.to_string())?;
         let transcription = client.transcription(model);
         let mut request =
@@ -561,7 +562,7 @@ async fn send_voice_reply(
     let tts_format = tts_format.to_string();
     let is_pcm = tts_format == "pcm";
     let tts_result = tokio::spawn(async move {
-        let (router, model) = Router::split_model_ref(&tts_model);
+        let (router, model) = Router::split_model_ref(&tts_model).map_err(|e| e.to_string())?;
         let client = router.client().map_err(|e| e.to_string())?;
         let tts = client.audio_generation(model);
         let mut params = serde_json::Map::new();

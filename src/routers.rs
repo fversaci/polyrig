@@ -23,29 +23,32 @@ use rig_core::providers::openrouter;
 /// prefix is part of it, unlike OpenRouter's `/api/v1`).
 pub const EDENAI_DEFAULT_BASE_URL: &str = "https://api.edenai.run/v3";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Router {
-    #[default]
     OpenRouter,
     EdenAI,
 }
 
 impl Router {
-    /// Splits a model reference `[<router>/]<model-id>` into its router and
-    /// the bare model id. `openrouter/...` and `edenai/...` select the
-    /// router; anything else is an OpenRouter model id (the
-    /// backward-compatible default) and is passed through verbatim.
-    pub fn split_model_ref(model_ref: &str) -> (Router, &str) {
+    /// Splits a model reference `<router>/<model-id>` into its router and
+    /// the bare model id. The router prefix is mandatory: `openrouter/...`
+    /// selects OpenRouter and `edenai/...` selects Eden AI. Anything else
+    /// (bare ids, unknown or empty prefixes) is rejected with an error that
+    /// names the two valid prefixes.
+    pub fn split_model_ref(model_ref: &str) -> Result<(Router, &str)> {
         match model_ref.split_once('/') {
-            Some(("openrouter", rest)) => (Router::OpenRouter, rest),
-            Some(("edenai", rest)) => (Router::EdenAI, rest),
-            _ => (Router::OpenRouter, model_ref),
+            Some(("openrouter", rest)) if !rest.is_empty() => Ok((Router::OpenRouter, rest)),
+            Some(("edenai", rest)) if !rest.is_empty() => Ok((Router::EdenAI, rest)),
+            _ => Err(anyhow!(
+                "invalid model reference {model_ref:?}: the router prefix is mandatory, \
+                 use \"openrouter/<model-id>\" or \"edenai/<model-id>\""
+            )),
         }
     }
 
     /// Returns the router named by a model reference.
-    pub fn from_model_ref(model_ref: &str) -> Router {
-        Self::split_model_ref(model_ref).0
+    pub fn from_model_ref(model_ref: &str) -> Result<Router> {
+        Self::split_model_ref(model_ref).map(|(router, _)| router)
     }
 
     /// Builds the rig client for this router.
@@ -137,13 +140,14 @@ mod tests {
     #[test]
     fn splits_explicit_openrouter_prefix() {
         assert_eq!(
-            Router::split_model_ref("openrouter/google/gemma-4-26b-a4b-it:nitro"),
+            Router::split_model_ref("openrouter/google/gemma-4-26b-a4b-it:nitro").unwrap(),
             (Router::OpenRouter, "google/gemma-4-26b-a4b-it:nitro")
         );
         assert_eq!(
             Router::split_model_ref(
                 "openrouter/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
-            ),
+            )
+            .unwrap(),
             (
                 Router::OpenRouter,
                 "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
@@ -154,63 +158,53 @@ mod tests {
     #[test]
     fn splits_edenai_prefix() {
         assert_eq!(
-            Router::split_model_ref("edenai/gemma-4-26b-a4b-it"),
+            Router::split_model_ref("edenai/gemma-4-26b-a4b-it").unwrap(),
             (Router::EdenAI, "gemma-4-26b-a4b-it")
         );
         assert_eq!(
-            Router::split_model_ref("edenai/whisper-large-v3-turbo"),
+            Router::split_model_ref("edenai/whisper-large-v3-turbo").unwrap(),
             (Router::EdenAI, "whisper-large-v3-turbo")
         );
         assert_eq!(
-            Router::split_model_ref("edenai/~gpt-mini-latest"),
+            Router::split_model_ref("edenai/~gpt-mini-latest").unwrap(),
             (Router::EdenAI, "~gpt-mini-latest")
         );
     }
 
     #[test]
-    fn unknown_prefixes_fall_through_to_openrouter_verbatim() {
-        assert_eq!(
-            Router::split_model_ref("deepseek/deepseek-v4.1-flash-1017"),
-            (Router::OpenRouter, "deepseek/deepseek-v4.1-flash-1017")
-        );
-        assert_eq!(
-            Router::split_model_ref("google/gemma-4-26b-a4b-it:nitro"),
-            (Router::OpenRouter, "google/gemma-4-26b-a4b-it:nitro")
-        );
-        assert_eq!(
-            Router::split_model_ref("nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"),
-            (
-                Router::OpenRouter,
-                "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
-            )
-        );
-    }
-
-    #[test]
-    fn bare_ids_default_to_openrouter() {
-        assert_eq!(
-            Router::split_model_ref("gemma-4-26b-a4b-it"),
-            (Router::OpenRouter, "gemma-4-26b-a4b-it")
-        );
-        assert_eq!(
-            Router::split_model_ref("~gpt-mini-latest"),
-            (Router::OpenRouter, "~gpt-mini-latest")
-        );
-        // A bare "openrouter" (no slash) is a model id, not a router prefix.
-        assert_eq!(
-            Router::split_model_ref("openrouter"),
-            (Router::OpenRouter, "openrouter")
-        );
+    fn unknown_prefixes_and_bare_ids_are_rejected() {
+        for bad in [
+            "deepseek/deepseek-v4.1-flash-1017",
+            "google/gemma-4-26b-a4b-it:nitro",
+            "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b",
+            "gemma-4-26b-a4b-it",
+            "~gpt-mini-latest",
+            "openrouter",
+            "openrouter/",
+            "edenai/",
+            "",
+        ] {
+            let err = Router::split_model_ref(bad)
+                .expect_err("the router prefix is mandatory")
+                .to_string();
+            assert!(
+                err.contains("openrouter") && err.contains("edenai"),
+                "{err}"
+            );
+            assert!(Router::from_model_ref(bad).is_err());
+        }
     }
 
     #[test]
     fn from_model_ref_matches_split() {
-        assert_eq!(Router::from_model_ref("edenai/tts-1"), Router::EdenAI);
         assert_eq!(
-            Router::from_model_ref("openrouter/openai/tts-1"),
+            Router::from_model_ref("edenai/tts-1").unwrap(),
+            Router::EdenAI
+        );
+        assert_eq!(
+            Router::from_model_ref("openrouter/openai/tts-1").unwrap(),
             Router::OpenRouter
         );
-        assert_eq!(Router::from_model_ref("openai/tts-1"), Router::OpenRouter);
     }
 
     #[test]
