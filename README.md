@@ -8,16 +8,26 @@ PolyRig is a Rust toolkit for language practice and processing. It provides inte
 2.  **Telegram Bot (`polyrig-bot`)**: A Telegram bot for interacting with the LLM. Supports **voice conversations** for language practice — send audio messages to practice a foreign language, and optionally receive voice replies from the model.
 3.  **Subtitle Translator (`translate-subs`)**: A CLI tool to translate `.srt` subtitle files using LLMs.
 4.  **Speech to Text (`speech-to-text`)**: A CLI tool to transcribe or translate audio files using OpenAI's Whisper model directly.
-5.  **Speech to Text via OpenRouter (`speech-to-text-rig`)**: A CLI tool that transcribes audio through OpenRouter, with verbose timestamps/words, optional speaker diarization, and client-side SRT rendering.
+5.  **Speech to Text via OpenRouter (`speech-to-text-rig`)**: A CLI tool that transcribes audio through OpenRouter or Eden AI, with verbose timestamps/words, optional speaker diarization, and client-side SRT rendering.
 
 ## Configuration
 
 ### Setting the API Keys
 
-This project uses OpenRouter to access various LLMs. You need to set the `OPENROUTER_API_KEY` environment variable:
+Model traffic goes through OpenRouter or Eden AI, selected per model reference (see [Model references](#model-references)). The bundled defaults use OpenRouter, so you need its key:
 
 ```bash
 export OPENROUTER_API_KEY="your_openrouter_api_key_here"
+```
+
+To route any model to Eden AI instead, set its key (it falls back to `OPENAI_API_KEY` when unset, and a missing key only errors when an edenai-routed model is actually used):
+
+```bash
+export EDENAI_API_KEY="your_edenai_api_key_here"
+
+# Optional: EU data-residency endpoint (default: https://api.edenai.run/v3;
+# falls back to OPENAI_BASE_URL when unset)
+export EDENAI_BASE_URL="https://api.eu.edenai.run/v3"
 ```
 
 **Note:** The `speech-to-text` binary uses the OpenAI API directly. To use it, you must set the `OPENAI_API_KEY` environment variable:
@@ -26,7 +36,7 @@ export OPENROUTER_API_KEY="your_openrouter_api_key_here"
 export OPENAI_API_KEY="your_openai_api_key_here"
 ```
 
-All other binaries, including `speech-to-text-rig`, use `OPENROUTER_API_KEY` as shown above.
+All other binaries, including `speech-to-text-rig`, read `OPENROUTER_API_KEY` for openrouter-routed models and `EDENAI_API_KEY` (or its fallback) for edenai-routed ones.
 
 ### Model references
 
@@ -39,7 +49,7 @@ A bare `<model-id>` (or an unknown prefix) is rejected with an error naming the 
 
 This syntax works in `talks.toml` (`model`), `defaults.toml` (`transcription_model`, `tts_model`) and `speech-to-text-rig --model`, so each subsystem can use either router independently. `additional_params` are sent to the router's request body as-is: keep OpenRouter-only keys (`provider.*`, `openrouter:*` tools, `reasoning`) out of edenai-routed talks, and use Eden's equivalents (`reasoning_effort`, the `edenai:web_search` tool, `routing`). See `docs/openrouter-to-edenai.md` for details.
 
-Eden AI needs `EDENAI_API_KEY` (falls back to `OPENAI_API_KEY`) and optionally `EDENAI_BASE_URL` (default `https://api.edenai.run/v3`; falls back to `OPENAI_BASE_URL`; use `https://api.eu.edenai.run/v3` for EU data residency). A missing key only errors when an edenai-routed model is actually used.
+Eden AI's environment variables (`EDENAI_API_KEY`, `EDENAI_BASE_URL`) are described in [Setting the API Keys](#setting-the-api-keys).
 
 ### Web search (autonomous)
 
@@ -82,8 +92,14 @@ id_whitelist = [
 # Ogg/Opus before being sent to Telegram.
 # tts_format = "pcm"
 
-# Optional: maximum output tokens for TTS generation.
+# Optional: maximum output tokens for TTS generation (openrouter-routed
+# models only; Eden AI's speech endpoint does not support it).
 # max_tts_tokens = 10000
+
+# Search backend for the client-side web_search tool ("local" or "jina";
+# see the Web search section below) and its optional Jina API key.
+# search_backend = "local"
+# jina_api_key = "jina_..."
 ```
 
 *Note: At least one user ID must be listed; an empty whitelist blocks all access. All audio model fields have sensible defaults.*
@@ -96,6 +112,8 @@ cargo build --release
 ```
 
 ## Usage
+
+### 1. CLI (`polyrig`)
 
 The CLI allows you to interact with the LLM from your terminal.
 
