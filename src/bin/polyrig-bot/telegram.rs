@@ -179,7 +179,7 @@ async fn bouncer(bot: Bot, dialogue: MyDialogue, msg: Message, my_state: MyState
     if !allowed(&chat_id, wl) {
         bot.send_message(chat_id, "Sorry dude, you're not in the whitelist.")
             .await?;
-        log::info!("Unknown user: {}", &chat_id);
+        log::info!("Unknown user: {}", chat_id);
         return Ok(());
     }
     // set initial state
@@ -378,8 +378,8 @@ async fn start_talk(
     let chat_id = dialogue.chat_id();
     log::info!(
         "User: {} Talk: {:?} VoiceReply: {}",
-        &chat_id,
-        &talk,
+        chat_id,
+        talk,
         my_state.voice_reply
     );
     let conversation = talk.get_conv().await?;

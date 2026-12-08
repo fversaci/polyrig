@@ -66,7 +66,7 @@ polyrig language-practice german b2
 - **`OPENAI_API_KEY`**: Required only for `speech-to-text` (uses OpenAI Whisper directly). Also serves as the fallback API key for the edenai router.
 - **`EDENAI_API_KEY`**: Optional; only needed when an `edenai/`-prefixed model reference is used. Falls back to `OPENAI_API_KEY` when unset.
 - **`EDENAI_BASE_URL`**: Optional override of Eden AI's base URL (default `https://api.edenai.run/v3`; use `https://api.eu.edenai.run/v3` for EU data residency). Falls back to `OPENAI_BASE_URL` when unset.
-- **`JINA_API_KEY`**: Optional; key for the Jina-backed client-side `web_search` tool (falls back to `jina_api_key` in `defaults.toml`; env wins). When set, every talk can search the web autonomously; without it the tool is not attached. Get a key for free: https://jina.ai/?sui=apikey.
+- **`JINA_API_KEY`**: Optional; key for the Jina-backed `web_search` backend (falls back to `jina_api_key` in `defaults.toml`; env wins). Only used when `search_backend = "jina"`; the default `local` backend needs no key. Get a key for free: https://jina.ai/?sui=apikey.
 - **`JINA_SEARCH_BASE_URL`**: Optional override of the Jina search endpoint. Defaults to the EU beta host `https://eu-s-beta.jina.ai` (all infrastructure and data processing within EU jurisdiction; requests carry `DNT: 1`, so Jina neither caches nor tracks them). The global endpoint is `https://s.jina.ai`.
 - **`TELOXIDE_TOKEN`**: Required for the Telegram bot (from BotFather).
 - **`POLYRIG_CONFIG_DIR`**: Overrides the config directory (default: `~/.config/polyrig/` on Linux).
@@ -98,7 +98,8 @@ Bot-specific settings:
 - `tts_model`: Model reference for voice reply generation (default: `google/gemini-3.8-flash-lite-tts`, which outputs raw PCM).
 - `tts_format`: TTS response format, "mp3" or "pcm" (default: "pcm"). PCM output is encoded to Ogg/Opus before being sent to Telegram.
 - `tts_voice`: Optional voice name for TTS output. When omitted, a random voice supported by the TTS model is picked for each new conversation (via the model's router voice API; falls back to `Charon` on failure). Available voices for a model can be listed with `polyrig get-tts-voices [MODEL_REF]`.
-- `jina_api_key`: Optional Jina search API key enabling the client-side `web_search` tool on every talk (the `JINA_API_KEY` environment variable takes precedence).
+- `jina_api_key`: Optional Jina search API key, used when `search_backend = "jina"` (the `JINA_API_KEY` environment variable takes precedence).
+- `search_backend`: Backend for the client-side `web_search` tool on every talk: `"local"` (the default; direct DuckDuckGo Lite scraping via the `ddg` module, no API key) or `"jina"` (Jina's EU search endpoint, richer per-result excerpts, needs `jina_api_key`/`JINA_API_KEY`).
 
 ## Architecture & Data Flow
 
@@ -106,7 +107,8 @@ Bot-specific settings:
 
 - **`config` module**: Resolves the config directory (`~/.config/polyrig/` via the `dirs` crate, overridable with `POLYRIG_CONFIG_DIR`), embeds the bundled templates with `include_str!`, and installs them on first run via `ensure_config()` (never overwriting existing files, migrating a legacy `conf/defaults.toml`).
 - **`models` module** (`src/models.rs`): TTS voice discovery per router: OpenRouter keeps the public models API (`GET /api/v1/models?output_modalities=speech`, `supported_voices` field); Eden AI uses the public `GET /v3/audio/speech/models` catalog and `GET /v3/audio/voices?model=<provider>/<id>` (the bare catalog id is resolved to the `provider/model` form through the model's `endpoints[].id`). Entry points: `supported_tts_voices(model_ref)` and `tts_model_ids(router)`.
-- **`web_search` module** (`src/web_search.rs`): client-side tool the model can call autonomously on every talk (CLI and bot). Backed by Jina's search API in its documented POST JSON form (`{"q": ...}`, `Accept: application/json`), against the EU beta endpoint by default, with `DNT: 1` (no caching/tracking; Jina does not train on API traffic). Results are rendered as a compact source-attributed block (per-result excerpt caps, overall context cap), and the agent gets extra turns for the search exchange. Attached only when a key resolves (env `JINA_API_KEY`, else `jina_api_key` in `defaults.toml`); the endpoint can be overridden with `JINA_SEARCH_BASE_URL`.
+- **`web_search` module** (`src/web_search.rs`): client-side tool the model can call autonomously on every talk (CLI and bot). Two backends behind one tool interface, selected by `search_backend` in `defaults.toml`: `local` (default) scrapes DuckDuckGo Lite directly through the `ddg` module; `jina` calls Jina's search API in its documented POST JSON form (`{"q": ...}`, `Accept: application/json`) against the EU beta endpoint with `DNT: 1` (no caching/tracking; Jina does not train on API traffic). Results from either backend are rendered as a compact source-attributed block (per-result excerpt caps, overall context cap), and the agent gets extra turns for the search exchange. An unknown `search_backend` value, a missing Jina key, or a local-backend build failure disables the tool with a warning. Searches within one exchange share a hard 30 s wall-clock cap (reset after 2 min idle): each search is bounded by the remaining budget, so cumulative search time never exceeds it, and cut-off or refused calls return an "answer now" instruction instead of searching again; the turn cap stays the loop guard. The Jina endpoint can be overridden with `JINA_SEARCH_BASE_URL`.
+- **`ddg` module** (`src/ddg.rs`): DuckDuckGo Lite search client for the `local` backend, porting the anti-blocking techniques proven in the Crush CLI: `lite.duckduckgo.com/lite/` endpoint, per-request randomized `User-Agent`/`Accept-Language` (pools of 11/5), browser-navigation headers (`Sec-Fetch-*` etc.), a random 0.5-2 s gap between consecutive searches (process-wide), and explicit detection of DDG's bot-check interstitials (HTTP 202 or anomaly-page markers) surfaced as `DdgError::RateLimited` instead of a silent zero-result parse; redirect links (`//duckduckgo.com/l/?uddg=`) are decoded to destinations. Parsing uses `scraper` (CSS selectors over `a.result-link` / `td.result-snippet`); has fixture-based unit tests plus a network probe test (ignored by default).
 - **`routers` module** (`src/routers.rs`): Dual-router support. `Router::split_model_ref(model_ref)` splits `[<router>/]<model-id>` into a `Router` and the bare model id (unknown prefixes fall through to the default OpenRouter router verbatim); `Router::client()` builds the rig `OpenAI` client per router (OpenRouter via `openrouter::from_env()`; Eden AI via the stock OpenAI provider pointed at `EDENAI_BASE_URL`/`OPENAI_BASE_URL`/`https://api.edenai.run/v3` with `EDENAI_API_KEY`/`OPENAI_API_KEY`). Has unit tests for the parser.
 - **`bot_config` module** (`src/bot_config.rs`): Shared `BotConfig` struct for `defaults.toml` (used by both `polyrig` and `polyrig-bot`), with optional `tts_voice` and the `DEFAULT_TTS_VOICE` fallback constant.
 - **`Talk` enum**: Defines conversation modes (`Generic`, `LanguagePractice`, `TranslateSubs`). Derives `clap::Subcommand` for CLI argument parsing.
@@ -231,7 +233,8 @@ src/
 ├── config.rs                       # Config dir resolution, embedded templates, first-run setup
 ├── models.rs                       # TTS voice discovery per router (OpenRouter + Eden AI catalogs)
 ├── routers.rs                      # Dual-router model references and per-router rig clients
-├── web_search.rs                   # Client-side Jina web_search tool (autonomous search)
+├── ddg.rs                          # DuckDuckGo Lite search client (local web_search backend)
+├── web_search.rs                   # Client-side web_search tool (DDG Lite or Jina)
 ├── bot_config.rs                   # Shared BotConfig (defaults.toml) and TTS voice fallback
 ├── lib.rs                          # Library root (exports bot_config, config, models, routers, talks, web_search)
 ├── talks.rs                        # Core: Talk enum, Conversation struct, streaming
@@ -267,6 +270,7 @@ Key crates:
 - **`opus`**: Opus encoder (libopus bindings) used to re-encode PCM TTS output.
 - **`ogg`**: Ogg container muxing for Opus voice replies.
 - **`clap`**: CLI argument parsing (with derive macros).
+- **`scraper`**: HTML parsing (html5ever CSS selectors) for the DDG Lite search client.
 - **`rustyline`**: Readline-like input for CLI.
 - **`tokio`**: Async runtime (full features).
 - **`serde`/`serde_json`**: Serialization.

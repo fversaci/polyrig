@@ -41,7 +41,10 @@ Eden AI needs `EDENAI_API_KEY` (falls back to `OPENAI_API_KEY`) and optionally `
 
 ### Web search (autonomous)
 
-Every talk (CLI and Telegram bot) can search the web autonomously through a client-side `web_search` tool: the model decides when to search, and the tool queries [Jina's search API](https://jina.ai/?sui=apikey) against its **EU endpoint** (`eu-s-beta.jina.ai`) with the `DNT` header (requests are neither cached nor tracked, and Jina does not train on API traffic). Enable it by setting `JINA_API_KEY` (or `jina_api_key` in `defaults.toml`); without a key the tool is simply not attached. The endpoint can be switched to Jina's global `https://s.jina.ai` with `JINA_SEARCH_BASE_URL`.
+Every talk (CLI and Telegram bot) can search the web autonomously through a client-side `web_search` tool: the model decides when to search. The backend is chosen with `search_backend` in `defaults.toml`:
+
+- **`local`** (default): direct scraping of [DuckDuckGo Lite](https://lite.duckduckgo.com/lite/) (see `src/ddg.rs`) — queries go straight from your machine to DDG, with per-request browser-identity randomization, inter-search pacing, and explicit bot-check detection. No API key and no third-party search service in between; works out of the box.
+- **`jina`**: [Jina's search API](https://jina.ai/?sui=apikey) against its **EU endpoint** (`eu-s-beta.jina.ai`) with the `DNT` header (requests are neither cached nor tracked, and Jina does not train on API traffic). Returns richer per-result page excerpts than SERP snippets. Requires `JINA_API_KEY` (or `jina_api_key` in `defaults.toml`). The endpoint can be switched to Jina's global `https://s.jina.ai` with `JINA_SEARCH_BASE_URL`.
 
 ### Talk Configuration (`talks.toml` in the config directory)
 

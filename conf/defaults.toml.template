@@ -33,8 +33,15 @@ id_whitelist = []
 # TTS models only; Eden AI's speech endpoint does not support it).
 # max_tts_tokens = 10000
 
-# Optional: Jina search API key for the client-side web_search tool.
+# Search backend for the client-side web_search tool (autonomous search
+# in every talk).
+#   "local" (default) - direct DuckDuckGo Lite scraping; no API key,
+#     queries go straight from this machine to DDG.
+#   "jina" - Jina's EU search endpoint; returns richer per-result page
+#     excerpts, needs jina_api_key or JINA_API_KEY.
+# search_backend = "local"
+
+# Optional: Jina search API key, only used when search_backend = "jina".
 # Falls back to the JINA_API_KEY environment variable (env wins).
-# When a key is set, every talk can search the web autonomously (requests
-# carry the DNT header, so Jina neither caches nor logs them).
+# Requests carry the DNT header, so Jina neither caches nor logs them.
 # jina_api_key = "jina_..."

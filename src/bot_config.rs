@@ -41,11 +41,17 @@ pub struct BotConfig {
     pub tts_format: String,
     #[serde(default = "default_max_tts_tokens")]
     pub max_tts_tokens: u64,
-    /// Jina search API key for the client-side `web_search` tool. When
-    /// neither this nor the `JINA_API_KEY` env var is set, the tool is
-    /// not attached to conversations.
+    /// Jina search API key for the client-side `web_search` tool, used
+    /// when `search_backend` is "jina". Resolved against the `JINA_API_KEY`
+    /// env var too (env wins).
     #[serde(default)]
     pub jina_api_key: Option<String>,
+    /// Backend for the client-side `web_search` tool: "local" (the
+    /// default; in-process metasearch over DuckDuckGo, Brave, Startpage
+    /// and Yahoo, no API key) or "jina" (Jina's EU search endpoint,
+    /// needs `jina_api_key` or `JINA_API_KEY`).
+    #[serde(default)]
+    pub search_backend: Option<String>,
 }
 
 fn default_transcription_model() -> String {

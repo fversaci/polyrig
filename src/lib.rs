@@ -16,6 +16,7 @@
 **************************************************************************/
 pub mod bot_config;
 pub mod config;
+pub mod ddg;
 pub mod models;
 pub mod routers;
 pub mod talks;
