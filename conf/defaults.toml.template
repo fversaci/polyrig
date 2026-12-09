@@ -15,7 +15,9 @@ id_whitelist = []
 #   openrouter: "openrouter/google/gemini-3.8-flash-lite-tts",
 #               "openrouter/elevenlabs/eleven-v4-turbo"
 #   edenai:     "edenai/gemini-3.8-flash-lite-tts", "edenai/eleven_v4_turbo",
-#               "edenai/tts-1"
+#               "edenai/tts-1"; a provider scope pins the serving provider,
+#               e.g. "edenai/vertex/gemini-3.8-flash-lite-tts" (verify with
+#               polyrig get-tts-voices edenai/vertex/gemini-3.8-flash-lite-tts)
 # tts_model = "openrouter/google/gemini-3.8-flash-lite-tts"
 
 # Optional: override the TTS voice (varies by model and router).

@@ -40,9 +40,10 @@ enum Command {
     Talk(Talk),
     /// List the TTS voices supported by a TTS model (OpenRouter or Eden AI)
     GetTtsVoices {
-        /// TTS model reference: `openrouter/<model-id>` or `edenai/<model-id>`
-        /// (the router prefix is mandatory; defaults to tts_model in the
-        /// config)
+        /// TTS model reference: `openrouter/<model-id>`,
+        /// `edenai/<model-id>` or `edenai/<provider>/<model-id>` (the router
+        /// prefix is mandatory; the provider scope pins the serving provider
+        /// on Eden AI; defaults to tts_model in the config)
         model: Option<String>,
     },
 }

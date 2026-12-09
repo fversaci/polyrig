@@ -169,6 +169,12 @@ mod tests {
             Router::split_model_ref("edenai/~gpt-mini-latest").unwrap(),
             (Router::EdenAI, "~gpt-mini-latest")
         );
+        // A provider scope inside the id (`vertex/...` pins the serving
+        // provider on Eden AI's audio endpoints) is not the router prefix.
+        assert_eq!(
+            Router::split_model_ref("edenai/vertex/gemini-3.8-flash-lite-tts").unwrap(),
+            (Router::EdenAI, "vertex/gemini-3.8-flash-lite-tts")
+        );
     }
 
     #[test]
